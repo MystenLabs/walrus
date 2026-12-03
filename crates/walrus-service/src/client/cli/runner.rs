@@ -14,7 +14,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use fastcrypto::encoding::Encoding;
+use fastcrypto::encoding::{Base64, Encoding, Hex, decode_bytes_hex};
 use itertools::Itertools as _;
 use rand::seq::SliceRandom;
 use reqwest::Url;
@@ -50,6 +50,7 @@ use walrus_sdk::{
         StoreBlobsApi as _,
         WalrusNodeClient,
         WalrusNodeClientCreatedInBackground,
+        packed_blob::PackedItem,
         quilt_client::{
             QuiltClient,
             assign_identifiers_with_paths,
@@ -379,6 +380,23 @@ impl ClientCommandRunner {
                     .await
             }
 
+            CliCommands::ReadPacked {
+                pack_blob_id,
+                item_id,
+                offset,
+                length,
+                out,
+                rpc_arg: RpcArg { rpc_url },
+            } => {
+                let byte_range = match (offset, length) {
+                    (Some(offset), Some(length)) => Some((offset, length)),
+                    (None, None) => None,
+                    _ => anyhow::bail!("offset and length must be specified together"),
+                };
+                self.read_packed(pack_blob_id, item_id, byte_range, out, rpc_url)
+                    .await
+            }
+
             CliCommands::ListPatchesInQuilt {
                 quilt_id,
                 rpc_arg: RpcArg { rpc_url },
@@ -397,6 +415,12 @@ impl ClientCommandRunner {
                 self.store_quilt(paths, blobs, common_options.try_into()?)
                     .await
             }
+
+            CliCommands::StorePacked {
+                files,
+                epoch_arg,
+                permanent,
+            } => self.store_packed(files, epoch_arg, permanent).await,
 
             CliCommands::BlobStatus {
                 file_or_blob_id,
@@ -807,6 +831,123 @@ impl ClientCommandRunner {
         let quilt_metadata = quilt_read_client.get_quilt_metadata(&quilt_id).await?;
 
         quilt_metadata.print_output(self.json)?;
+
+        Ok(())
+    }
+
+    async fn read_packed(
+        self,
+        pack_blob_id: BlobId,
+        item_id: String,
+        byte_range: Option<(u64, u64)>,
+        out: Option<PathBuf>,
+        rpc_url: Option<String>,
+    ) -> Result<()> {
+        let item_hash = decode_bytes_hex(&item_id)
+            .map_err(|_| anyhow::anyhow!("item ID must be a 32-byte hash in hexadecimal"))?;
+        let client = get_read_client(self.config?, rpc_url, self.wallet, &None, None).await?;
+        let data = if let Some((offset, length)) = byte_range {
+            let item = PackedItem {
+                item_id: item_hash,
+                offset,
+                length,
+            };
+            client.read_packed_item_at(&pack_blob_id, &item).await?
+        } else {
+            client.read_packed_item(&pack_blob_id, &item_hash).await?
+        };
+
+        if let Some(path) = &out {
+            std::fs::write(path, &data)?;
+        }
+
+        if self.json {
+            let mut output = serde_json::json!({
+                "packBlobId": pack_blob_id.to_string(),
+                "itemId": Hex::encode(item_hash),
+            });
+            if let Some(path) = out {
+                output["out"] = serde_json::to_value(path)?;
+            } else {
+                output["blob"] = Base64::encode(&data).into();
+            }
+            serde_json::to_writer_pretty(std::io::stdout().lock(), &output)?;
+        } else if let Some(path) = out {
+            println!("{} Wrote item to {}.", success(), path.display());
+        } else {
+            std::io::stdout().write_all(&data)?;
+        }
+        Ok(())
+    }
+
+    async fn store_packed(
+        self,
+        files: Vec<PathBuf>,
+        epoch_arg: EpochArg,
+        permanent: bool,
+    ) -> Result<()> {
+        epoch_arg.exactly_one_is_some()?;
+        let mut inputs = Vec::with_capacity(files.len());
+        for path in &files {
+            let bytes = read_blob_from_file(path)?;
+            inputs.push(bytes);
+        }
+
+        let config = self.config?;
+        let n_shards = config.contract_config.n_shards;
+        let max_epochs_ahead = config.contract_config.max_epochs_ahead;
+        let mut client = WalrusNodeClientCreatedInBackground::new(
+            get_contract_client(config, self.wallet?, self.gas_budget),
+            n_shards,
+        );
+        let epochs_ahead = get_epochs_ahead(&epoch_arg, max_epochs_ahead, &mut client).await?;
+        let persistence = BlobPersistence::from_deletable_and_permanent(false, permanent)?;
+        let store_args = StoreArgs::default_with_epochs(epochs_ahead).with_persistence(persistence);
+        let client = client.into_client().await?;
+        let result = client.store_packed_blob(inputs, &store_args).await?;
+
+        let pack_blob_id = match &result.blob_store_result {
+            sdk_responses::BlobStoreResult::NewlyCreated { blob_object, .. } => blob_object.blob_id,
+            sdk_responses::BlobStoreResult::AlreadyCertified { blob_id, .. } => *blob_id,
+            sdk_responses::BlobStoreResult::MarkedInvalid { blob_id, .. } => {
+                anyhow::bail!("packed blob {blob_id} was marked invalid");
+            }
+            sdk_responses::BlobStoreResult::Error {
+                failure_phase,
+                error_msg,
+                ..
+            } => anyhow::bail!("failed to store packed blob during {failure_phase}: {error_msg}"),
+        };
+
+        if self.json {
+            let mut items = Vec::with_capacity(result.items.len());
+            for (path, item) in files.iter().zip(result.items) {
+                items.push(serde_json::json!({
+                    "path": path,
+                    "itemId": Hex::encode(item.item_id),
+                    "offset": item.offset,
+                    "length": item.length,
+                }));
+            }
+            let output = serde_json::json!({
+                "packBlobId": pack_blob_id.to_string(),
+                "blobStoreResult": result.blob_store_result,
+                "items": items,
+            });
+            serde_json::to_writer_pretty(std::io::stdout().lock(), &output)?;
+        } else {
+            println!("{} Stored packed blob {pack_blob_id}.", success());
+            println!("Item ID\tOffset\tLength\tFile");
+            for (path, item) in files.iter().zip(result.items) {
+                println!(
+                    "{}\t{}\t{}\t{}",
+                    Hex::encode(item.item_id),
+                    item.offset,
+                    item.length,
+                    path.display(),
+                );
+            }
+        }
 
         Ok(())
     }

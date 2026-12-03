@@ -72,6 +72,22 @@ Every blob pays a fixed metadata overhead whatever its size, so storing many sma
 
 :::
 
+## Store files as a packed blob
+
+Use `store-packed` to store multiple files as one Walrus blob and read each file by its content hash. All items in the pack share the same storage lifetime.
+
+```sh
+walrus store-packed --epochs 2 receipt1.bin receipt2.bin
+```
+
+The command prints the pack's blob ID and each file's BLAKE2b-256 hash, byte offset, and byte length. Use the pack ID and an item hash to retrieve the item. The client verifies that the returned bytes match the item hash.
+
+```sh
+walrus read-packed "$PACK_BLOB_ID" "$ITEM_ID" --out receipt1.bin
+```
+
+If you saved the item's byte range, pass both `--offset` and `--length` to read it directly. Add `--json` to `store-packed` to capture the item references in a script.
+
 ## Blob lifetimes
 
 You must set a mandatory CLI argument to specify the lifetime for the blob. There are currently 3 methods for setting a blob's lifetime:
