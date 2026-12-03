@@ -72,6 +72,7 @@ use walrus_sdk::{
         WalrusNodeClient,
         byte_range_read_client::{ByteRangeReadClient, ByteRangeReadClientConfig},
         client_types::WalrusStoreBlob,
+        packed_blob::PackedBlobInput,
         quilt_client::QuiltClientConfig,
         responses::{BlobStoreResult, PooledBlobStoreResult, QuiltStoreResult},
         streaming::start_streaming_blob,
@@ -3249,7 +3250,16 @@ async fn test_store_and_read_packed_blob() -> TestResult {
     }
 
     let store_args = StoreArgs::default_with_epochs(2).no_store_optimizations();
-    let stored = client.store_packed_blob(items.clone(), &store_args).await?;
+    let mut inputs = Vec::with_capacity(items.len());
+    for (index, data) in items.iter().enumerate() {
+        inputs.push(PackedBlobInput {
+            data: data.clone(),
+            identifier: Some(format!("receipt-{index}.bin")),
+        });
+    }
+    let stored = client
+        .store_packed_blob_with_identifiers(inputs, &store_args)
+        .await?;
     let BlobStoreResult::NewlyCreated { blob_object, .. } = stored.blob_store_result else {
         panic!(
             "expected one newly certified blob, got {:?}",
@@ -3284,8 +3294,18 @@ async fn test_store_and_read_packed_blob() -> TestResult {
         .await?;
     assert_eq!(data, expected);
 
+    let identifier = crossing_item
+        .identifier
+        .as_deref()
+        .expect("item has an identifier");
+    let (resolved, data) = client
+        .read_packed_item_by_identifier(&pack_blob_id, identifier)
+        .await?;
+    assert_eq!(&resolved, crossing_item);
+    assert_eq!(data, expected);
+
     // A valid range with the wrong item ID must fail after reading its authenticated bytes.
-    let mut wrong_item = *crossing_item;
+    let mut wrong_item = crossing_item.clone();
     wrong_item.item_id[0] ^= 1;
     let error = client
         .read_packed_item_at(&pack_blob_id, &wrong_item)
