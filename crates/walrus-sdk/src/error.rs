@@ -307,6 +307,9 @@ pub enum ClientErrorKind {
     /// An error when storing/retrieving a quilt.
     #[error("quilt error: {0}")]
     QuiltError(#[from] QuiltError),
+    /// An error when building or reading a packed blob.
+    #[error("packed blob error: {0}")]
+    PackedBlobError(String),
     /// An error occurred while uploading a blob to the upload relay.
     #[error("upload relay error: {0}")]
     UploadRelayError(#[from] UploadRelayClientError),
