@@ -5,13 +5,13 @@
 version = 4
 
 [pinned.testnet.MoveStdlib]
-source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "e83d69069e4023cce4a2dcde2b9c74384418fee1" }
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "797ebfb0b62fd2a931734365ba54adfc0db57e46" }
 use_environment = "testnet"
 manifest_digest = "C4FE4C91DE74CBF223B2E380AE40F592177D21870DC2D7EB6227D2D694E05363"
 deps = {}
 
 [pinned.testnet.Sui]
-source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "e83d69069e4023cce4a2dcde2b9c74384418fee1" }
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "797ebfb0b62fd2a931734365ba54adfc0db57e46" }
 use_environment = "testnet"
 manifest_digest = "7AFB66695545775FBFBB2D3078ADFD084244D5002392E837FDE21D9EA1C6D01C"
 deps = { MoveStdlib = "MoveStdlib" }
@@ -19,5 +19,5 @@ deps = { MoveStdlib = "MoveStdlib" }
 [pinned.testnet.wal]
 source = { root = true }
 use_environment = "testnet"
-manifest_digest = "340FB0691F99C4BA0E71888F28A146DF1B42394D7365BA12156444F6ABDA15C2"
+manifest_digest = "A586AD0D53FE43C88A458DE9601504F4E5EF19A8FF551297D9348BBEC5C02250"
 deps = { std = "MoveStdlib", sui = "Sui" }
