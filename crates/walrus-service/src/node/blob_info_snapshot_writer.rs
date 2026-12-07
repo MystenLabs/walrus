@@ -151,6 +151,15 @@ fn snapshot_file_epoch(file_name: &str) -> Option<Epoch> {
         .ok()
 }
 
+/// Reads the format version from the first bytes of a snapshot file.
+fn snapshot_file_version(path: &Path) -> std::io::Result<u32> {
+    // The file starts with the magic number and the version, 4 bytes each.
+    let mut prefix = [0u8; 8];
+    fs::File::open(path)?.read_exact(&mut prefix)?;
+    let [_, _, _, _, version @ ..] = prefix;
+    Ok(u32::from_be_bytes(version))
+}
+
 fn saturating_i64(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
@@ -198,11 +207,21 @@ pub(super) async fn serialize_snapshot_at_epoch_boundary(
 
     let final_path = snapshot_file_path(&base_dir, epoch);
     if final_path.exists() {
-        // Already created, e.g., because the epoch change event is being reprocessed after a
-        // restart. Still drop any older snapshots so that at most one remains.
-        tracing::debug!(walrus.epoch = epoch, "blob info snapshot already exists");
-        remove_snapshot_files_matching(&base_dir, |snapshot_epoch| snapshot_epoch != epoch);
-        return Ok(());
+        let format = node.blob_info_snapshot_config.format_for_epoch(epoch);
+        if snapshot_file_version(&final_path).ok() == Some(format.version()) {
+            // Already created, e.g., because the epoch change event is being reprocessed after
+            // a restart. Still drop any older snapshots so that at most one remains.
+            tracing::debug!(walrus.epoch = epoch, "blob info snapshot already exists");
+            remove_snapshot_files_matching(&base_dir, |snapshot_epoch| snapshot_epoch != epoch);
+            return Ok(());
+        }
+        // The file is in another format, e.g., written before a restart that activated the
+        // current one. The tables are still at the boundary, so write it again.
+        tracing::info!(
+            walrus.epoch = epoch,
+            format_version = format.version(),
+            "replacing a blob info snapshot that was written in another format"
+        );
     }
     write_snapshot_file(node, epoch, event_cursor, &base_dir, &final_path).await
 }
@@ -837,6 +856,7 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
+    use crate::node::storage::blob_info_snapshot::SNAPSHOT_MAGIC;
 
     #[test]
     fn config_default_is_enabled() {
@@ -878,6 +898,22 @@ mod tests {
         assert_eq!(snapshot_file_epoch("snapshot_epoch_7.bin.tmp"), Some(7));
         assert_eq!(snapshot_file_epoch("unrelated"), None);
         assert_eq!(snapshot_file_epoch("snapshot_epoch_x.bin"), None);
+    }
+
+    #[test]
+    fn snapshot_file_version_reads_the_header() -> Result<()> {
+        let dir = tempdir()?;
+        let path = snapshot_file_path(dir.path(), 1);
+        let version = SnapshotFormat::V2.version();
+        fs::write(
+            &path,
+            [SNAPSHOT_MAGIC.to_be_bytes(), version.to_be_bytes()].concat(),
+        )?;
+        assert_eq!(snapshot_file_version(&path)?, version);
+
+        fs::write(&path, SNAPSHOT_MAGIC.to_be_bytes())?;
+        assert!(snapshot_file_version(&path).is_err());
+        Ok(())
     }
 
     #[test]
