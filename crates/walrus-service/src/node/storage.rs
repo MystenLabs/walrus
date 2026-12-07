@@ -26,6 +26,7 @@ use typed_store::{
 };
 use walrus_core::{
     BlobId,
+    EncodingType,
     Epoch,
     ShardIndex,
     messages::{SyncShardRequest, SyncShardResponse},
@@ -886,6 +887,18 @@ impl Storage {
         blob_id: &BlobId,
     ) -> Result<Option<BlobInfo>, TypedStoreError> {
         self.blob_info.get(blob_id)
+    }
+
+    /// Looks up the encoding stored for a blob ID.
+    #[allow(dead_code)] // This is a scaffold for review.
+    pub(super) fn get_blob_encoding(
+        &self,
+        _blob_id: &BlobId,
+    ) -> Result<Option<EncodingType>, TypedStoreError> {
+        // Read the encoding recorded at registration.
+        // If no encoding was recorded, use the blob's verified metadata.
+        // Return None if both are absent. Propagate database errors.
+        todo!()
     }
 
     /// Returns the per-object blob info for `object_id`.

@@ -3169,6 +3169,8 @@ impl StorageNodeInner {
         &self,
         blob_id: &BlobId,
     ) -> Result<Option<EncodingType>, TypedStoreError> {
+        // TODO: Keep the fast path while RS2 is the only active format. Once another format is
+        // active, use Storage::get_blob_encoding on a blocking thread.
         match walrus_core::SUPPORTED_ENCODING_TYPES {
             &[EncodingType::RS2] => Ok(Some(EncodingType::RS2)),
             // If additional encoding types are used, then it becomes necessary to fetch the

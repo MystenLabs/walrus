@@ -29,7 +29,7 @@ use typed_store::{
     TypedStoreError,
     rocks::{DBBatch, DBMap, ReadWriteOptions, RocksDB},
 };
-use walrus_core::{BlobId, Epoch};
+use walrus_core::{BlobId, EncodingType, Epoch};
 use walrus_storage_node_client::api::BlobStatus;
 use walrus_sui::types::{
     BlobCertified,
@@ -307,6 +307,20 @@ impl BlobInfoTable {
 
         batch.insert_batch(&latest_handled_event_index, [(&(), event_index)])?;
         batch.write()
+    }
+
+    /// Records the encoding from a validated blob registration.
+    #[allow(dead_code)] // This is a scaffold for review.
+    fn record_blob_encoding(
+        &self,
+        _batch: &mut DBBatch,
+        _blob_id: &BlobId,
+        _encoding: EncodingType,
+    ) -> Result<(), TypedStoreError> {
+        // Key the encoding by blob ID. Repeated registrations of the same ID must agree.
+        // Save it in the same write batch as the registration and the replay position.
+        // Keep the encoding available when a node restores from a blob-info snapshot.
+        todo!()
     }
 
     fn update_per_object_blob_info(
