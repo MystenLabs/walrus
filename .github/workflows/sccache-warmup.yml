@@ -5,7 +5,7 @@ name: Warm sccache for CI and release builds
 
 on:
   schedule:
-    - cron: '0 12 * * *' # every day at 4am PST (12:00 UTC)
+    - cron: '0 12 * * 1-5' # weekdays at 4am PST (12:00 UTC)
   workflow_dispatch: {}
 
 permissions:
@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 120
     strategy:
       matrix:
-        os: [ubuntu-ghcloud, ubuntu-arm64]
+        os: [ubuntu-ghcloud]
       fail-fast: false
     runs-on: ${{ matrix.os }}
     env:
@@ -46,12 +46,6 @@ jobs:
         with:
           workload_identity_provider: projects/984139309829/locations/global/workloadIdentityPools/github-actions/providers/github
           service_account: gha-walrus-repo@cryptic-bolt-398315.iam.gserviceaccount.com
-
-      - name: Install postgres (Ubuntu arm64)
-        if: ${{ matrix.os == 'ubuntu-arm64' }}
-        shell: bash
-        run: |
-          sudo apt update && sudo apt install -y libpq-dev
 
       - uses: mozilla-actions/sccache-action@9e7fa8a12102821edf02ca5dbea1acd0f89a2696 # pin@v0.0.10
 

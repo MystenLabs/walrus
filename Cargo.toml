@@ -194,6 +194,7 @@ unwrap_used = "warn"
 panic = 'abort'
 
 [profile.dev]
+debug = "limited"
 panic = 'abort'
 
 [profile.test-opt]
@@ -203,7 +204,7 @@ inherits = "test"
 opt-level = 1
 
 [profile.simulator]
-debug = true
+debug = "limited"
 debug-assertions = true
 inherits = "test-opt"
 overflow-checks = true
