@@ -155,11 +155,38 @@ fi
 # resolution (seen on v1.74.0 and v1.80.0). Unlock offending packages one at a time to keep the
 # lock diff minimal, and treat an unresolvable graph as fatal so no inconsistent PR is opened.
 echo "Regenerating Cargo.lock ..."
+
+# Names the locked version of a package that blocks resolution, as cargo reports it. When the lock
+# holds several versions (e.g. tonic 0.12 and 0.14), a bare `cargo update -p <name>` is rejected
+# as ambiguous, so the version has to be given.
+locked_spec() {
+  local pkg=$1 output=$2 versions version
+  versions=$(awk -v p="\"$pkg\"" '$1 == "name" && $3 == p { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock)
+  if (( $(printf '%s\n' "$versions" | grep -c .) <= 1 )); then
+    echo "$pkg"
+    return
+  fi
+  for version in $versions; do
+    # shellcheck disable=SC2016  # the backticks are literal: cargo quotes crate names with them
+    if printf '%s\n' "$output" | grep -qF -e "\`${pkg} v${version}\`" -e "(locked to ${version})"; then
+      echo "${pkg}@${version}"
+      return
+    fi
+  done
+  printf '%s\n' "$versions" | sed "s/^/${pkg}@/"
+}
+
+# Packages that move together (e.g. tonic and tonic-prost) fail `cargo update` until all of them
+# are unlocked, so the specs accumulate and each attempt unlocks every one seen so far.
+unlock_specs=()
 resolve_attempts=0
-max_resolve_attempts=5
+max_resolve_attempts=8
+resolve_output=""
 while true; do
-  if resolve_output=$(cargo metadata --format-version 1 2>&1 >/dev/null); then
-    break
+  if [[ -z "$resolve_output" ]]; then
+    if resolve_output=$(cargo metadata --format-version 1 2>&1 >/dev/null); then
+      break
+    fi
   fi
 
   # shellcheck disable=SC2016  # the backticks are literal: cargo quotes crate names with them
@@ -181,10 +208,20 @@ while true; do
     exit 1
   fi
 
-  echo "  -> unlocking '${stuck_pkg}' (attempt ${resolve_attempts}/${max_resolve_attempts})"
-  if ! cargo update -p "$stuck_pkg"; then
-    echo "Error: 'cargo update -p ${stuck_pkg}' failed." >&2
-    exit 1
+  while read -r spec; do
+    [[ " ${unlock_specs[*]} " == *" ${spec} "* ]] || unlock_specs+=("$spec")
+  done < <(locked_spec "$stuck_pkg" "$resolve_output")
+
+  update_args=()
+  for spec in "${unlock_specs[@]}"; do
+    update_args+=(-p "$spec")
+  done
+  echo "  -> unlocking ${unlock_specs[*]} (attempt ${resolve_attempts}/${max_resolve_attempts})"
+  if update_output=$(cargo update "${update_args[@]}" 2>&1); then
+    resolve_output=""
+  else
+    # The failed update names the next package that has to move with the ones already unlocked.
+    resolve_output=$update_output
   fi
 done
 
