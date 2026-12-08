@@ -356,7 +356,7 @@ impl TestClusterHandle {
         let config = cluster
             .fullnode_config_builder()
             .build(&mut rand::rngs::OsRng, cluster.swarm.config());
-        let rpc_url = format!("http://{}", config.json_rpc_address);
+        let rpc_url = format!("http://{}", config.fullnode_http_address());
         cluster.swarm.spawn_new_node(config).await;
 
         // Poll with the raw gRPC client, not walrus's.
