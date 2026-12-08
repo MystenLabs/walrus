@@ -491,6 +491,9 @@ impl Mergeable for BlobInfoV2 {
                 Self::Valid(valid_blob_info),
                 BlobInfoMergeOperand::PoolExpired { was_certified, .. },
             ) => valid_blob_info.pool_delete(was_certified),
+            (_, BlobInfoMergeOperand::RecordEncoding(_)) => {
+                unreachable!("encoding is handled by BlobInfo")
+            }
         }
         self
     }

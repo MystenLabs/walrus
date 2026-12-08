@@ -890,15 +890,20 @@ impl Storage {
     }
 
     /// Looks up the encoding stored for a blob ID.
-    #[allow(dead_code)] // This is a scaffold for review.
     pub(super) fn get_blob_encoding(
         &self,
-        _blob_id: &BlobId,
+        blob_id: &BlobId,
     ) -> Result<Option<EncodingType>, TypedStoreError> {
-        // Read the encoding recorded at registration.
-        // If no encoding was recorded, use the blob's verified metadata.
-        // Return None if both are absent. Propagate database errors.
-        todo!()
+        if let Some(info) = self.get_blob_info(blob_id)? {
+            return Ok(Some(
+                info.explicit_encoding_type().unwrap_or(EncodingType::RS2),
+            ));
+        }
+
+        // Some system blobs store metadata before a registration is observed.
+        Ok(self
+            .get_metadata(blob_id)?
+            .map(|metadata| metadata.metadata().encoding_type()))
     }
 
     /// Returns the per-object blob info for `object_id`.
@@ -1766,6 +1771,7 @@ pub(crate) mod tests {
         BlobInfoMergeOperand,
         BlobInfoV1,
         BlobStatusChangeType,
+        CertifiedBlobInfoApi,
         PermanentBlobInfo,
         ValidBlobInfoV1,
     };
@@ -1884,6 +1890,56 @@ pub(crate) mod tests {
 
         assert_eq!(retrieved, Some(expected));
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn registered_encoding_is_available_without_metadata() -> TestResult {
+        let storage = empty_storage().await;
+        let blob_id = BLOB_ID;
+        assert_eq!(storage.get_blob_encoding(&blob_id)?, None);
+
+        storage.update_blob_info(0, &BlobRegistered::for_testing(blob_id).into())?;
+        assert!(matches!(
+            storage.get_blob_info(&blob_id)?,
+            Some(BlobInfo::V1(_))
+        ));
+        assert_eq!(
+            storage.get_blob_encoding(&blob_id)?,
+            Some(EncodingType::RS2)
+        );
+        assert!(storage.get_metadata(&blob_id)?.is_none());
+
+        // Exercise the explicit form with RS2 until a second encoding is available.
+        storage.blob_info.merge_blob_info(
+            &blob_id,
+            &BlobInfoMergeOperand::RecordEncoding(EncodingType::RS2),
+        )?;
+        storage.update_blob_info(1, &BlobCertified::for_testing(blob_id).into())?;
+        let info = storage
+            .get_blob_info(&blob_id)?
+            .expect("registered blob info");
+        assert_eq!(info.explicit_encoding_type(), Some(EncodingType::RS2));
+        assert!(info.initial_certified_epoch().is_some());
+        assert_eq!(
+            storage.get_blob_encoding(&blob_id)?,
+            Some(EncodingType::RS2)
+        );
+        assert!(storage.get_metadata(&blob_id)?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn blob_encoding_can_be_read_from_metadata_for_untracked_blob() -> TestResult {
+        let storage = empty_storage().await;
+        let metadata = walrus_core::test_utils::verified_blob_metadata();
+        storage.put_verified_metadata_without_blob_info(&metadata)?;
+
+        assert!(storage.get_blob_info(metadata.blob_id())?.is_none());
+        assert_eq!(
+            storage.get_blob_encoding(metadata.blob_id())?,
+            Some(EncodingType::RS2)
+        );
         Ok(())
     }
 
