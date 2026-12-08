@@ -132,8 +132,8 @@ jobs:
       - name: Run tests
         run: cargo nextest run --workspace --features "walrus-service/backup" --profile ci --run-ignored all --cargo-profile
           test-opt
-      - name: Run all unit tests and doctests with `cargo test`
-        run: cargo test
+      - name: Run doctests with `cargo test --doc`
+        run: cargo test --workspace --doc --profile test-opt
 
   backup-test:
     permissions:
