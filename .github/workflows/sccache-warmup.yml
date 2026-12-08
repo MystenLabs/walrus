@@ -47,7 +47,7 @@ jobs:
           workload_identity_provider: projects/984139309829/locations/global/workloadIdentityPools/github-actions/providers/github
           service_account: gha-walrus-repo@cryptic-bolt-398315.iam.gserviceaccount.com
 
-      - uses: mozilla-actions/sccache-action@9e7fa8a12102821edf02ca5dbea1acd0f89a2696 # pin@v0.0.10
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # pin@v0.0.11
 
       - name: Build workspace (debug)
         shell: bash
