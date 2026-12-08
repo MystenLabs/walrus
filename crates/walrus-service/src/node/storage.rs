@@ -1896,6 +1896,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn registered_encoding_is_available_without_metadata() -> TestResult {
         let storage = empty_storage().await;
+        let storage = storage.as_ref();
         let blob_id = BLOB_ID;
         assert_eq!(storage.get_blob_encoding(&blob_id)?, None);
 
@@ -1932,6 +1933,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn blob_encoding_can_be_read_from_metadata_for_untracked_blob() -> TestResult {
         let storage = empty_storage().await;
+        let storage = storage.as_ref();
         let metadata = walrus_core::test_utils::verified_blob_metadata();
         storage.put_verified_metadata_without_blob_info(&metadata)?;
 
