@@ -390,6 +390,12 @@ mod tests {
             },
         );
 
+        // Use a threshold the pause can cross with 1-second simulated checkpoints.
+        let node = &mut walrus_cluster.nodes[0];
+        node.storage_node_config
+            .event_processor_config
+            .runtime_catchup_lag_threshold = 50;
+
         // Restart node 0 to apply failpoint into its runtime
         simtest_utils::restart_node_with_checkpoints(&mut walrus_cluster, 0, |_| 20).await;
 
