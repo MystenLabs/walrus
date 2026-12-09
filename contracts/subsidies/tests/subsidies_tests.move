@@ -211,9 +211,9 @@ fun test_extend_blob_no_funds_no_subsidies(): (System, Coin<WAL>, Blob) {
     let (mut subsidies, admin_cap) = subsidies::new_for_testing(ctx);
     let mut payment = mint_frost(1000, ctx);
 
-    let storage = get_storage_resource(&mut system, ENCODED_SIZE, 3);
+    let storage = get_storage_resource(&mut system, ENCODED_SIZE, 3, ctx);
 
-    let mut blob = register_default_blob(&mut subsidies, &mut system, storage, false);
+    let mut blob = register_default_blob(&mut subsidies, &mut system, storage, false, ctx);
     let certify_message = messages::certified_permanent_blob_message_for_testing(blob.blob_id());
     // Set certify
     blob.certify_with_certified_msg_for_testing(system.epoch(), certify_message);
@@ -242,9 +242,9 @@ fun test_extend_blob_no_funds_buyer_subsidies(): (System, Coin<WAL>, Blob) {
     subsidies.set_buyer_subsidy_rate(&admin_cap, 10_00); // 10%
     let mut payment = mint_frost(1000, ctx);
 
-    let storage = get_storage_resource(&mut system, ENCODED_SIZE, 3);
+    let storage = get_storage_resource(&mut system, ENCODED_SIZE, 3, ctx);
 
-    let mut blob = register_default_blob(&mut subsidies, &mut system, storage, false);
+    let mut blob = register_default_blob(&mut subsidies, &mut system, storage, false, ctx);
     let certify_message = messages::certified_permanent_blob_message_for_testing(blob.blob_id());
     // Set certify
     blob.certify_with_certified_msg_for_testing(system.epoch(), certify_message);
@@ -271,9 +271,9 @@ fun test_extend_blob_no_funds_storage_node_subsidies(): (System, Coin<WAL>, Blob
     subsidies.set_system_subsidy_rate(&admin_cap, 10_00); // 10%
     let mut payment = mint_frost(1000, ctx);
 
-    let storage = get_storage_resource(&mut system, ENCODED_SIZE, 3);
+    let storage = get_storage_resource(&mut system, ENCODED_SIZE, 3, ctx);
 
-    let mut blob = register_default_blob(&mut subsidies, &mut system, storage, false);
+    let mut blob = register_default_blob(&mut subsidies, &mut system, storage, false, ctx);
     let certify_message = messages::certified_permanent_blob_message_for_testing(blob.blob_id());
     // Set certify
     blob.certify_with_certified_msg_for_testing(system.epoch(), certify_message);
@@ -304,9 +304,9 @@ fun test_extend_blob_funds_with_subsidies(): (System, Coin<WAL>, Blob) {
     subsidies.set_system_subsidy_rate(&admin_cap, 10_00); // 10%
 
     let mut payment = mint_frost(68, ctx);
-    let storage = get_storage_resource(&mut system, ENCODED_SIZE, 3);
+    let storage = get_storage_resource(&mut system, ENCODED_SIZE, 3, ctx);
 
-    let mut blob = register_default_blob(&mut subsidies, &mut system, storage, false);
+    let mut blob = register_default_blob(&mut subsidies, &mut system, storage, false, ctx);
     let certify_message = messages::certified_permanent_blob_message_for_testing(blob.blob_id());
     // Set certify
     blob.certify_with_certified_msg_for_testing(system.epoch(), certify_message);
@@ -495,8 +495,12 @@ fun setup_system_and_subsidies_no_funds(): (System, subsidies::Subsidies, subsid
     (system, subsidies, admin_cap)
 }
 
-fun get_storage_resource(system: &mut System, encoded_size: u64, epochs_ahead: u32): Storage {
-    let ctx = &mut tx_context::dummy();
+fun get_storage_resource(
+    system: &mut System,
+    encoded_size: u64,
+    epochs_ahead: u32,
+    ctx: &mut TxContext,
+): Storage {
     let mut fake_coin = mint_frost(N_COINS, ctx);
     let storage = system.reserve_space(
         encoded_size,
@@ -519,9 +523,9 @@ fun test_extend_blob_funds_with_subsidies_full_pool_consumption(): (System, Coin
     subsidies.set_system_subsidy_rate(&admin_cap, 10_00); // 10%
 
     let mut payment = mint_frost(1000, ctx);
-    let storage = get_storage_resource(&mut system, ENCODED_SIZE, 3);
+    let storage = get_storage_resource(&mut system, ENCODED_SIZE, 3, ctx);
 
-    let mut blob = register_default_blob(&mut subsidies, &mut system, storage, false);
+    let mut blob = register_default_blob(&mut subsidies, &mut system, storage, false, ctx);
     let certify_message = messages::certified_permanent_blob_message_for_testing(blob.blob_id());
     // Set certify
     blob.certify_with_certified_msg_for_testing(system.epoch(), certify_message);
@@ -551,9 +555,9 @@ fun test_extend_blob_with_credits(): (System, Coin<WAL>, Blob) {
     subsidies.set_system_subsidy_rate(&admin_cap, 10_00); // 10%
 
     let mut payment = mint_frost(0, ctx);
-    let storage = get_storage_resource(&mut system, ENCODED_SIZE, 3);
+    let storage = get_storage_resource(&mut system, ENCODED_SIZE, 3, ctx);
 
-    let mut blob = register_default_blob(&mut subsidies, &mut system, storage, false);
+    let mut blob = register_default_blob(&mut subsidies, &mut system, storage, false, ctx);
     let certify_message = messages::certified_permanent_blob_message_for_testing(blob.blob_id());
     // Set certify
     blob.certify_with_certified_msg_for_testing(system.epoch(), certify_message);
@@ -624,8 +628,8 @@ fun register_default_blob(
     system: &mut System,
     storage: Storage,
     deletable: bool,
+    ctx: &mut TxContext,
 ): Blob {
-    let ctx = &mut tx_context::dummy();
     let mut fake_coin = mint_frost(N_COINS, ctx);
     // Register a Blob
     let blob_id = blob::derive_blob_id(ROOT_HASH, RS2, UNENCODED_SIZE);
