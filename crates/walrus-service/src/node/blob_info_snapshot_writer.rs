@@ -208,7 +208,17 @@ pub(super) async fn serialize_snapshot_at_epoch_boundary(
     let final_path = snapshot_file_path(&base_dir, epoch);
     if final_path.exists() {
         let format = node.blob_info_snapshot_config.format_for_epoch(epoch);
-        if snapshot_file_version(&final_path).ok() == Some(format.version()) {
+        let has_current_format = snapshot_file_version(&final_path).ok() == Some(format.version());
+        // The publication record of this epoch names the blob ID of the existing file, and only
+        // the record points to the data stored under it. Writing the file in another format
+        // would replace the record with another blob ID and leave that data behind, so the file
+        // is kept once its publication has started.
+        let publication_started = node
+            .storage()
+            .snapshot_publication()
+            .context("failed to read the snapshot publication record")?
+            .is_some_and(|record| record.epoch() == epoch);
+        if has_current_format || publication_started {
             // Already created, e.g., because the epoch change event is being reprocessed after
             // a restart. Still drop any older snapshots so that at most one remains.
             tracing::debug!(walrus.epoch = epoch, "blob info snapshot already exists");
@@ -216,7 +226,8 @@ pub(super) async fn serialize_snapshot_at_epoch_boundary(
             return Ok(());
         }
         // The file is in another format, e.g., written before a restart that activated the
-        // current one. The tables are still at the boundary, so write it again.
+        // current one, and nothing was published from it. The tables are still at the boundary,
+        // so write it again.
         tracing::info!(
             walrus.epoch = epoch,
             format_version = format.version(),
