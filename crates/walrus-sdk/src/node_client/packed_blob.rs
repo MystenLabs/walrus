@@ -13,16 +13,13 @@ use walrus_sui::client::{ReadClient, SuiContractClient};
 use super::{StoreArgs, StoreBlobsApi as _, WalrusNodeClient, responses::BlobStoreResult};
 use crate::error::{ClientError, ClientErrorKind, ClientResult};
 
-// V1 stores a magic/version field, a u64 item count, fixed-size index entries, and the payloads.
-// Each entry stores a 32-byte hash, a u64 offset from the start of the pack, and a u64 size.
-// V2 adds a u64 index size to the header and appends a u32 name length and UTF-8 name to each
-// entry. A zero name length marks an anonymous item. All integers are little-endian.
-const V1_MAGIC: &[u8; 8] = b"WLSPACK\x01";
-const V2_MAGIC: &[u8; 8] = b"WLSPACK\x02";
-const V1_HEADER_SIZE: usize = V1_MAGIC.len() + 8;
-const V2_HEADER_SIZE: usize = V1_HEADER_SIZE + 8;
-const V1_ENTRY_SIZE: usize = 32 + 8 + 8;
-const V2_MIN_ENTRY_SIZE: usize = V1_ENTRY_SIZE + 4;
+// The header stores the format marker, a u64 item count, and a u64 index size in bytes.
+// Each index entry stores a 32-byte hash, a u64 offset from the start of the pack, a u64
+// item length, and a u32 name length followed by the UTF-8 name. A zero name length marks
+// an anonymous item. The item payloads follow the index. All integers are little-endian.
+const MAGIC: &[u8; 8] = b"WLSPACK\x01";
+const HEADER_SIZE: usize = MAGIC.len() + 8 + 8;
+const MIN_ENTRY_SIZE: usize = 32 + 8 + 8 + 4;
 
 /// The BLAKE2b-256 hash of an item's original bytes.
 pub type PackedItemId = [u8; 32];
@@ -147,13 +144,13 @@ impl<T: ReadClient> WalrusNodeClient<T> {
     pub async fn list_packed_items(&self, pack_blob_id: &BlobId) -> ClientResult<Vec<PackedItem>> {
         let range_reader = self.byte_range_read_client();
         let header = range_reader
-            .read_byte_range(pack_blob_id, 0, V2_HEADER_SIZE as u64)
+            .read_byte_range(pack_blob_id, 0, HEADER_SIZE as u64)
             .await?;
         let pack_size = header.unencoded_blob_size;
         let header = PackHeader::decode(&header.data, pack_size)?;
         self.check_read_data_size(header.index_size)?;
         let index = range_reader
-            .read_byte_range(pack_blob_id, header.header_size, header.index_size)
+            .read_byte_range(pack_blob_id, HEADER_SIZE as u64, header.index_size)
             .await?;
         header.decode_items(&index.data, pack_size)
     }
@@ -165,7 +162,7 @@ impl<T: ReadClient> WalrusNodeClient<T> {
         pack_blob_id: &BlobId,
         item: &PackedItem,
     ) -> ClientResult<Vec<u8>> {
-        if item.offset < (V1_HEADER_SIZE + V1_ENTRY_SIZE) as u64 {
+        if item.offset < (HEADER_SIZE + MIN_ENTRY_SIZE) as u64 {
             return Err(ClientErrorKind::PackedBlobError(
                 "item offset is before the pack payload".to_string(),
             )
@@ -208,12 +205,8 @@ fn pack_items(
         return Err(ClientErrorKind::PackedBlobError("the pack has no items".to_string()).into());
     }
 
-    let named = items.iter().any(|item| item.identifier.is_some());
-    let (magic, header_size, entry_size) = if named {
-        (V2_MAGIC, V2_HEADER_SIZE as u64, V2_MIN_ENTRY_SIZE as u64)
-    } else {
-        (V1_MAGIC, V1_HEADER_SIZE as u64, V1_ENTRY_SIZE as u64)
-    };
+    let header_size = HEADER_SIZE as u64;
+    let entry_size = MIN_ENTRY_SIZE as u64;
     let item_count = items.len() as u64;
     if max_blob_size < header_size || item_count > (max_blob_size - header_size) / entry_size {
         return Err(ClientErrorKind::BlobTooLarge(max_blob_size).into());
@@ -255,11 +248,9 @@ fn pack_items(
     let mut data = Vec::new();
     data.try_reserve_exact(capacity)
         .map_err(ClientError::other)?;
-    data.extend_from_slice(magic);
+    data.extend_from_slice(MAGIC);
     data.put_u64_le(item_count);
-    if named {
-        data.put_u64_le(payload_start - header_size);
-    }
+    data.put_u64_le(payload_start - header_size);
 
     let mut references = Vec::with_capacity(items.len());
     let mut offset = payload_start;
@@ -269,12 +260,10 @@ fn pack_items(
         data.extend_from_slice(&item_id);
         data.put_u64_le(offset);
         data.put_u64_le(length);
-        if named {
-            let identifier = item.identifier.as_deref().unwrap_or_default();
-            let length = u32::try_from(identifier.len()).expect("identifier length was checked");
-            data.put_u32_le(length);
-            data.extend_from_slice(identifier.as_bytes());
-        }
+        let identifier = item.identifier.as_deref().unwrap_or_default();
+        let name_length = u32::try_from(identifier.len()).expect("identifier length was checked");
+        data.put_u32_le(name_length);
+        data.extend_from_slice(identifier.as_bytes());
         references.push(PackedItem {
             item_id,
             offset,
@@ -292,80 +281,53 @@ fn pack_items(
 }
 
 struct PackHeader {
-    named: bool,
-    header_size: u64,
     index_size: u64,
     item_count: usize,
 }
 
 impl PackHeader {
     fn decode(bytes: &[u8], pack_size: u64) -> ClientResult<Self> {
-        let named = if bytes.starts_with(V1_MAGIC) {
-            false
-        } else if bytes.starts_with(V2_MAGIC) {
-            true
-        } else {
+        if !bytes.starts_with(MAGIC) {
             return Err(ClientErrorKind::PackedBlobError(
                 "unrecognized packed blob format".to_string(),
             )
             .into());
-        };
-        let (header_size, min_entry_size) = if named {
-            (V2_HEADER_SIZE, V2_MIN_ENTRY_SIZE)
-        } else {
-            (V1_HEADER_SIZE, V1_ENTRY_SIZE)
-        };
-        if bytes.len() < header_size || pack_size < header_size as u64 {
+        }
+        if bytes.len() < HEADER_SIZE || pack_size < HEADER_SIZE as u64 {
             return Err(
                 ClientErrorKind::PackedBlobError("truncated pack header".to_string()).into(),
             );
         }
 
-        let mut fields = &bytes[V1_MAGIC.len()..header_size];
+        let mut fields = &bytes[MAGIC.len()..HEADER_SIZE];
         let item_count = fields.get_u64_le();
-        let available = pack_size - header_size as u64;
-        let index_size = if named {
-            fields.get_u64_le()
-        } else {
-            available
-        };
+        let index_size = fields.get_u64_le();
+        let available = pack_size - HEADER_SIZE as u64;
         if item_count == 0
             || index_size > available
-            || item_count > index_size / min_entry_size as u64
+            || item_count > index_size / MIN_ENTRY_SIZE as u64
         {
             return Err(ClientErrorKind::PackedBlobError(
                 "item index does not fit in the pack".to_string(),
             )
             .into());
         }
-        let index_size = if named {
-            index_size
-        } else {
-            item_count * V1_ENTRY_SIZE as u64
-        };
         let item_count = usize::try_from(item_count).map_err(ClientError::other)?;
         Ok(Self {
-            named,
-            header_size: header_size as u64,
             index_size,
             item_count,
         })
     }
 
     fn decode_items(&self, mut index: &[u8], pack_size: u64) -> ClientResult<Vec<PackedItem>> {
-        let payload_start = self.header_size + self.index_size;
-        let min_entry_size = if self.named {
-            V2_MIN_ENTRY_SIZE
-        } else {
-            V1_ENTRY_SIZE
-        };
+        let payload_start = HEADER_SIZE as u64 + self.index_size;
         let mut items = Vec::new();
         items
             .try_reserve_exact(self.item_count)
             .map_err(ClientError::other)?;
         let mut identifiers = HashSet::new();
         for _ in 0..self.item_count {
-            if index.len() < min_entry_size {
+            if index.len() < MIN_ENTRY_SIZE {
                 return Err(ClientErrorKind::PackedBlobError(
                     "truncated pack index entry".to_string(),
                 )
@@ -382,33 +344,31 @@ impl PackHeader {
                 .into());
             }
 
-            let mut identifier = None;
-            if self.named {
-                let name_length =
-                    usize::try_from(index.get_u32_le()).map_err(ClientError::other)?;
-                if name_length > index.len() {
-                    return Err(ClientErrorKind::PackedBlobError(
-                        "truncated item identifier".to_string(),
+            let name_length = usize::try_from(index.get_u32_le()).map_err(ClientError::other)?;
+            if name_length > index.len() {
+                return Err(ClientErrorKind::PackedBlobError(
+                    "truncated item identifier".to_string(),
+                )
+                .into());
+            }
+            let identifier = if name_length == 0 {
+                None
+            } else {
+                let (name, remaining) = index.split_at(name_length);
+                index = remaining;
+                let name = std::str::from_utf8(name).map_err(|_| {
+                    ClientErrorKind::PackedBlobError(
+                        "item identifier is not valid UTF-8".to_string(),
                     )
+                })?;
+                if !identifiers.insert(name) {
+                    return Err(ClientErrorKind::PackedBlobError(format!(
+                        "duplicate identifier {name:?}"
+                    ))
                     .into());
                 }
-                if name_length != 0 {
-                    let (name, remaining) = index.split_at(name_length);
-                    index = remaining;
-                    let name = std::str::from_utf8(name).map_err(|_| {
-                        ClientErrorKind::PackedBlobError(
-                            "item identifier is not valid UTF-8".to_string(),
-                        )
-                    })?;
-                    if !identifiers.insert(name) {
-                        return Err(ClientErrorKind::PackedBlobError(format!(
-                            "duplicate identifier {name:?}"
-                        ))
-                        .into());
-                    }
-                    identifier = Some(name.to_string());
-                }
-            }
+                Some(name.to_string())
+            };
             items.push(PackedItem {
                 item_id,
                 offset,
@@ -437,10 +397,9 @@ mod tests {
     fn decode_index(pack: &[u8]) -> ClientResult<Vec<PackedItem>> {
         let pack_size = pack.len() as u64;
         let header = PackHeader::decode(pack, pack_size)?;
-        let start = usize::try_from(header.header_size).map_err(ClientError::other)?;
         let index_size = usize::try_from(header.index_size).map_err(ClientError::other)?;
-        let end = start + index_size;
-        header.decode_items(&pack[start..end], pack_size)
+        let end = HEADER_SIZE + index_size;
+        header.decode_items(&pack[HEADER_SIZE..end], pack_size)
     }
 
     #[test]
@@ -454,7 +413,7 @@ mod tests {
             })
             .collect();
         let (pack, references) = pack_items(inputs, 1024)?;
-        assert!(pack.starts_with(V1_MAGIC));
+        assert!(pack.starts_with(MAGIC));
         assert_eq!(references[0].item_id, references[2].item_id);
 
         assert_eq!(decode_index(&pack)?, references);
@@ -473,8 +432,8 @@ mod tests {
             identifier: None,
         }];
         let (mut pack, _) = pack_items(inputs, 1024)?;
-        let index_end = V1_HEADER_SIZE + V1_ENTRY_SIZE;
-        pack[index_end - 8..index_end].copy_from_slice(&u64::MAX.to_le_bytes());
+        let length_offset = HEADER_SIZE + 32 + 8;
+        pack[length_offset..length_offset + 8].copy_from_slice(&u64::MAX.to_le_bytes());
 
         let error = decode_index(&pack).expect_err("item length exceeds the pack size");
         assert!(matches!(error.kind(), ClientErrorKind::PackedBlobError(_)));
@@ -491,7 +450,7 @@ mod tests {
             });
         }
         let (mut pack, references) = pack_items(items, 1024)?;
-        assert!(pack.starts_with(V2_MAGIC));
+        assert!(pack.starts_with(MAGIC));
         let listed = decode_index(&pack)?;
         assert_eq!(listed, references);
         assert_eq!(listed[0].identifier.as_deref(), Some("résumé.pdf"));
@@ -504,7 +463,7 @@ mod tests {
             assert_eq!(&pack[start..start + length], b"same bytes");
         }
 
-        let name_length_offset = V2_HEADER_SIZE + V1_ENTRY_SIZE;
+        let name_length_offset = HEADER_SIZE + 32 + 8 + 8;
         pack[name_length_offset..name_length_offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         let error = decode_index(&pack).expect_err("the identifier extends past the index");
         assert!(error.to_string().contains("truncated item identifier"));
