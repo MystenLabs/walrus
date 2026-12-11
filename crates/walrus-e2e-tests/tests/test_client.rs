@@ -3230,6 +3230,69 @@ async fn test_byte_range_read_client(with_node_failure: bool) -> TestResult {
     Ok(())
 }
 
+#[ignore = "ignore E2E tests by default"]
+#[walrus_simtest]
+async fn test_store_and_read_packed_blob() -> TestResult {
+    let test_nodes_config = TestNodesConfig::builder()
+        .with_node_weights(&[7, 7, 7, 7, 7])
+        .build();
+    let test_cluster_builder =
+        test_cluster::E2eTestSetupBuilder::new().with_test_nodes_config(test_nodes_config);
+    let (_sui_cluster_handle, _cluster, client, _, _) = test_cluster_builder.build().await?;
+    let client = client.as_ref();
+
+    let mut items = Vec::new();
+    for i in 0..10_000_u32 {
+        let mut item = vec![0; 128];
+        item[..4].copy_from_slice(&i.to_le_bytes());
+        items.push(item);
+    }
+
+    let store_args = StoreArgs::default_with_epochs(2).no_store_optimizations();
+    let stored = client.store_packed_blob(items.clone(), &store_args).await?;
+    let BlobStoreResult::NewlyCreated { blob_object, .. } = stored.blob_store_result else {
+        panic!(
+            "expected one newly certified blob, got {:?}",
+            stored.blob_store_result
+        );
+    };
+    let certified = client.get_blob_by_object_id(&blob_object.id).await?;
+    assert!(certified.blob.is_certified());
+    assert_eq!(stored.items.len(), items.len());
+
+    let encoding = client.encoding_config().get_for_type(DEFAULT_ENCODING);
+    let sliver_size = encoding.sliver_size_for_blob::<Primary>(blob_object.size)?;
+    let sliver_size = u64::from(sliver_size.get());
+    let (crossing_item, expected) = stored
+        .items
+        .iter()
+        .zip(items)
+        .find(|(item, _)| {
+            item.offset / sliver_size != (item.offset + item.length - 1) / sliver_size
+        })
+        .expect("an item should cross a primary sliver boundary");
+
+    let pack_blob_id = blob_object.blob_id;
+    let data = client
+        .read_packed_item(&pack_blob_id, &crossing_item.item_id)
+        .await?;
+    assert_eq!(data, expected);
+    let data = client
+        .read_packed_item_at(&pack_blob_id, crossing_item)
+        .await?;
+    assert_eq!(data, expected);
+
+    // A valid range with the wrong item ID must fail after reading its authenticated bytes.
+    let mut wrong_item = *crossing_item;
+    wrong_item.item_id[0] ^= 1;
+    let error = client
+        .read_packed_item_at(&pack_blob_id, &wrong_item)
+        .await
+        .expect_err("item hash should not match");
+    assert!(matches!(error.kind(), ClientErrorKind::PackedBlobError(_)));
+    Ok(())
+}
+
 // Tests client byte range read functionality.
 #[ignore = "ignore E2E tests by default"]
 #[walrus_simtest]
