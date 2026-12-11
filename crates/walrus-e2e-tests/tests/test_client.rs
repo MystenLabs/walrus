@@ -3259,6 +3259,8 @@ async fn test_store_and_read_packed_blob() -> TestResult {
     let certified = client.get_blob_by_object_id(&blob_object.id).await?;
     assert!(certified.blob.is_certified());
     assert_eq!(stored.items.len(), items.len());
+    let listed = client.list_packed_items(&blob_object.blob_id).await?;
+    assert_eq!(listed, stored.items);
 
     let encoding = client.encoding_config().get_for_type(DEFAULT_ENCODING);
     let sliver_size = encoding.sliver_size_for_blob::<Primary>(blob_object.size)?;

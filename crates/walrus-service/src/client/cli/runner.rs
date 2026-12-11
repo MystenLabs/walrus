@@ -397,6 +397,11 @@ impl ClientCommandRunner {
                     .await
             }
 
+            CliCommands::ListPackedItems {
+                pack_blob_id,
+                rpc_arg: RpcArg { rpc_url },
+            } => self.list_packed_items(pack_blob_id, rpc_url).await,
+
             CliCommands::ListPatchesInQuilt {
                 quilt_id,
                 rpc_arg: RpcArg { rpc_url },
@@ -876,6 +881,38 @@ impl ClientCommandRunner {
             println!("{} Wrote item to {}.", success(), path.display());
         } else {
             std::io::stdout().write_all(&data)?;
+        }
+        Ok(())
+    }
+
+    async fn list_packed_items(self, pack_blob_id: BlobId, rpc_url: Option<String>) -> Result<()> {
+        let client = get_read_client(self.config?, rpc_url, self.wallet, &None, None).await?;
+        let items = client.list_packed_items(&pack_blob_id).await?;
+
+        if self.json {
+            let mut output_items = Vec::with_capacity(items.len());
+            for item in items {
+                output_items.push(serde_json::json!({
+                    "itemId": Hex::encode(item.item_id),
+                    "offset": item.offset,
+                    "length": item.length,
+                }));
+            }
+            let output = serde_json::json!({
+                "packBlobId": pack_blob_id.to_string(),
+                "items": output_items,
+            });
+            serde_json::to_writer_pretty(std::io::stdout().lock(), &output)?;
+        } else {
+            println!("Item ID\tOffset\tLength");
+            for item in items {
+                println!(
+                    "{}\t{}\t{}",
+                    Hex::encode(item.item_id),
+                    item.offset,
+                    item.length,
+                );
+            }
         }
         Ok(())
     }

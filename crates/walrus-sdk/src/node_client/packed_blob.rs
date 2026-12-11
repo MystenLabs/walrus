@@ -8,7 +8,13 @@ use fastcrypto::hash::{Blake2b256, HashFunction as _};
 use walrus_core::{BlobId, encoding::EncodingFactory as _};
 use walrus_sui::client::{ReadClient, SuiContractClient};
 
-use super::{StoreArgs, StoreBlobsApi as _, WalrusNodeClient, responses::BlobStoreResult};
+use super::{
+    StoreArgs,
+    StoreBlobsApi as _,
+    WalrusNodeClient,
+    byte_range_read_client::ReadByteRangeResult,
+    responses::BlobStoreResult,
+};
 use crate::error::{ClientError, ClientErrorKind, ClientResult};
 
 // The pack contains a magic/version field, a u64 item count, the index entries, and the payloads.
@@ -79,6 +85,24 @@ impl<T: ReadClient> WalrusNodeClient<T> {
         pack_blob_id: &BlobId,
         item_id: &PackedItemId,
     ) -> ClientResult<Vec<u8>> {
+        let index = self.read_packed_index(pack_blob_id).await?;
+        let item = find_item(&index.data, index.unencoded_blob_size, item_id)?;
+        self.read_packed_item_at(pack_blob_id, &item).await
+    }
+
+    /// Lists the items in a pack in upload order using its verified index.
+    pub async fn list_packed_items(&self, pack_blob_id: &BlobId) -> ClientResult<Vec<PackedItem>> {
+        let index = self.read_packed_index(pack_blob_id).await?;
+        let payload_start = (HEADER_SIZE + index.data.len()) as u64;
+        let mut items = Vec::with_capacity(index.data.len() / INDEX_ENTRY_SIZE);
+        for entry in index.data.chunks_exact(INDEX_ENTRY_SIZE) {
+            let item = decode_index_entry(entry, payload_start, index.unencoded_blob_size)?;
+            items.push(item);
+        }
+        Ok(items)
+    }
+
+    async fn read_packed_index(&self, pack_blob_id: &BlobId) -> ClientResult<ReadByteRangeResult> {
         let range_reader = self.byte_range_read_client();
         let header = range_reader
             .read_byte_range(pack_blob_id, 0, HEADER_SIZE as u64)
@@ -105,11 +129,9 @@ impl<T: ReadClient> WalrusNodeClient<T> {
 
         let index_size = item_count * INDEX_ENTRY_SIZE as u64;
         self.check_read_data_size(index_size)?;
-        let index = range_reader
+        range_reader
             .read_byte_range(pack_blob_id, HEADER_SIZE as u64, index_size)
-            .await?;
-        let item = find_item(&index.data, pack_size, item_id)?;
-        self.read_packed_item_at(pack_blob_id, &item).await
+            .await
     }
 
     /// Reads an item by a byte-range reference previously returned by the writer.
@@ -208,29 +230,36 @@ fn pack_items(items: Vec<Vec<u8>>, max_blob_size: u64) -> ClientResult<(Vec<u8>,
 
 fn find_item(index: &[u8], pack_size: u64, item_id: &PackedItemId) -> ClientResult<PackedItem> {
     let payload_start = (HEADER_SIZE + index.len()) as u64;
-    for mut entry in index.chunks_exact(INDEX_ENTRY_SIZE) {
-        if !entry.starts_with(item_id) {
-            continue;
+    for entry in index.chunks_exact(INDEX_ENTRY_SIZE) {
+        if entry.starts_with(item_id) {
+            return decode_index_entry(entry, payload_start, pack_size);
         }
-
-        entry.advance(item_id.len());
-        let offset = entry.get_u64_le();
-        let length = entry.get_u64_le();
-        if offset < payload_start || offset > pack_size || length > pack_size - offset {
-            return Err(ClientErrorKind::PackedBlobError(
-                "item points outside the pack payload".to_string(),
-            )
-            .into());
-        }
-
-        return Ok(PackedItem {
-            item_id: *item_id,
-            offset,
-            length,
-        });
     }
 
     Err(ClientErrorKind::PackedBlobError("item not found in pack".to_string()).into())
+}
+
+fn decode_index_entry(
+    mut entry: &[u8],
+    payload_start: u64,
+    pack_size: u64,
+) -> ClientResult<PackedItem> {
+    let mut item_id = [0; 32];
+    entry.copy_to_slice(&mut item_id);
+    let offset = entry.get_u64_le();
+    let length = entry.get_u64_le();
+    if offset < payload_start || offset > pack_size || length > pack_size - offset {
+        return Err(ClientErrorKind::PackedBlobError(
+            "item points outside the pack payload".to_string(),
+        )
+        .into());
+    }
+
+    Ok(PackedItem {
+        item_id,
+        offset,
+        length,
+    })
 }
 
 #[cfg(test)]
@@ -249,7 +278,10 @@ mod tests {
 
         let index_end = HEADER_SIZE + items.len() * INDEX_ENTRY_SIZE;
         let index = &pack[HEADER_SIZE..index_end];
-        for (item, reference) in items.iter().zip(&references) {
+        let entries = index.chunks_exact(INDEX_ENTRY_SIZE);
+        for ((item, reference), entry) in items.iter().zip(&references).zip(entries) {
+            let listed = decode_index_entry(entry, index_end as u64, pack.len() as u64)?;
+            assert_eq!(listed, *reference);
             let start = usize::try_from(reference.offset)?;
             let length = usize::try_from(reference.length)?;
             assert_eq!(&pack[start..start + length], item);

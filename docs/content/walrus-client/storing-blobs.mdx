@@ -88,6 +88,12 @@ walrus read-packed "$PACK_BLOB_ID" "$ITEM_ID" --out receipt1.bin
 
 If you saved the item's byte range, pass both `--offset` and `--length` to read it directly. Add `--json` to `store-packed` to capture the item references in a script.
 
+Use the pack's blob ID to list its item hashes and byte ranges in upload order.
+
+```sh
+walrus list-packed-items "$PACK_BLOB_ID"
+```
+
 ## Blob lifetimes
 
 You must set a mandatory CLI argument to specify the lifetime for the blob. There are currently 3 methods for setting a blob's lifetime:

@@ -376,6 +376,17 @@ pub enum CliCommands {
         #[serde(flatten)]
         rpc_arg: RpcArg,
     },
+    /// List the content hashes and byte ranges of the items in a packed blob.
+    ListPackedItems {
+        /// The Walrus blob ID of the pack.
+        #[serde_as(as = "DisplayFromStr")]
+        #[arg(allow_hyphen_values = true, value_parser = parse_blob_id)]
+        pack_blob_id: BlobId,
+        /// The URL of the Sui RPC node to use.
+        #[command(flatten)]
+        #[serde(flatten)]
+        rpc_arg: RpcArg,
+    },
     /// List the blobs in a quilt.
     #[command(alias("resolve-quilt"))]
     ListPatchesInQuilt {
@@ -767,6 +778,7 @@ impl CliCommands {
             CliCommands::Read { .. } => "read",
             CliCommands::ReadQuilt { .. } => "read-quilt",
             CliCommands::ReadPacked { .. } => "read-packed",
+            CliCommands::ListPackedItems { .. } => "list-packed-items",
             CliCommands::ListPatchesInQuilt { .. } => "list-patches-in-quilt",
             CliCommands::BlobStatus { .. } => "blob-status",
             CliCommands::Info { .. } => "info",
