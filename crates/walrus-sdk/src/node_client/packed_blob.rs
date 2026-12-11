@@ -14,12 +14,13 @@ use super::{StoreArgs, StoreBlobsApi as _, WalrusNodeClient, responses::BlobStor
 use crate::error::{ClientError, ClientErrorKind, ClientResult};
 
 // The header stores the format marker, a u64 item count, and a u64 index size in bytes.
-// Each index entry stores a 32-byte hash, a u64 offset from the start of the pack, a u64
-// item length, and a u32 name length followed by the UTF-8 name. A zero name length marks
-// an anonymous item. The item payloads follow the index. All integers are little-endian.
+// Each index entry stores a 32-byte hash, a u64 offset from the start of the pack, and a u32
+// name length followed by the UTF-8 name. A zero name length marks an anonymous item.
+// Item payloads follow the index. Each ends at the next offset or the end of the pack.
+// All integers are little-endian.
 const MAGIC: &[u8; 8] = b"WLSPACK\x01";
 const HEADER_SIZE: usize = MAGIC.len() + 8 + 8;
-const MIN_ENTRY_SIZE: usize = 32 + 8 + 8 + 4;
+const MIN_ENTRY_SIZE: usize = 32 + 8 + 4;
 
 /// The BLAKE2b-256 hash of an item's original bytes.
 pub type PackedItemId = [u8; 32];
@@ -259,7 +260,6 @@ fn pack_items(
         let length = item.data.len() as u64;
         data.extend_from_slice(&item_id);
         data.put_u64_le(offset);
-        data.put_u64_le(length);
         let identifier = item.identifier.as_deref().unwrap_or_default();
         let name_length = u32::try_from(identifier.len()).expect("identifier length was checked");
         data.put_u32_le(name_length);
@@ -321,7 +321,7 @@ impl PackHeader {
 
     fn decode_items(&self, mut index: &[u8], pack_size: u64) -> ClientResult<Vec<PackedItem>> {
         let payload_start = HEADER_SIZE as u64 + self.index_size;
-        let mut items = Vec::new();
+        let mut items: Vec<PackedItem> = Vec::new();
         items
             .try_reserve_exact(self.item_count)
             .map_err(ClientError::other)?;
@@ -336,10 +336,23 @@ impl PackHeader {
             let mut item_id = [0; 32];
             index.copy_to_slice(&mut item_id);
             let offset = index.get_u64_le();
-            let length = index.get_u64_le();
-            if offset < payload_start || offset > pack_size || length > pack_size - offset {
+            if offset > pack_size {
                 return Err(ClientErrorKind::PackedBlobError(
-                    "item points outside the pack payload".to_string(),
+                    "item offset exceeds the pack size".to_string(),
+                )
+                .into());
+            }
+            if let Some(previous) = items.last_mut() {
+                if offset < previous.offset {
+                    return Err(ClientErrorKind::PackedBlobError(
+                        "item offsets must be nondecreasing".to_string(),
+                    )
+                    .into());
+                }
+                previous.length = offset - previous.offset;
+            } else if offset != payload_start {
+                return Err(ClientErrorKind::PackedBlobError(
+                    "first item offset does not match the start of the pack payload".to_string(),
                 )
                 .into());
             }
@@ -372,7 +385,8 @@ impl PackHeader {
             items.push(PackedItem {
                 item_id,
                 offset,
-                length,
+                // The last item ends at the pack boundary. The next entry updates this length.
+                length: pack_size - offset,
                 identifier,
             });
         }
@@ -404,7 +418,13 @@ mod tests {
 
     #[test]
     fn pack_preserves_item_bytes_and_hashes() -> anyhow::Result<()> {
-        let items = [b"first".to_vec(), Vec::new(), b"first".to_vec()];
+        let items = [
+            Vec::new(),
+            b"first".to_vec(),
+            Vec::new(),
+            b"first".to_vec(),
+            Vec::new(),
+        ];
         let inputs = items
             .iter()
             .map(|data| PackedBlobInput {
@@ -414,7 +434,7 @@ mod tests {
             .collect();
         let (pack, references) = pack_items(inputs, 1024)?;
         assert!(pack.starts_with(MAGIC));
-        assert_eq!(references[0].item_id, references[2].item_id);
+        assert_eq!(references[1].item_id, references[3].item_id);
 
         assert_eq!(decode_index(&pack)?, references);
         for (item, reference) in items.iter().zip(&references) {
@@ -426,17 +446,36 @@ mod tests {
     }
 
     #[test]
-    fn rejects_item_range_outside_pack() -> anyhow::Result<()> {
-        let inputs = vec![PackedBlobInput {
-            data: b"payload".to_vec(),
-            identifier: None,
-        }];
-        let (mut pack, _) = pack_items(inputs, 1024)?;
-        let length_offset = HEADER_SIZE + 32 + 8;
-        pack[length_offset..length_offset + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+    fn rejects_invalid_item_offsets() -> anyhow::Result<()> {
+        let inputs = (0..3)
+            .map(|_| PackedBlobInput {
+                data: b"payload".to_vec(),
+                identifier: None,
+            })
+            .collect();
+        let (pack, references) = pack_items(inputs, 1024)?;
+        let cases = [
+            (0, references[0].offset + 1, "first item offset"),
+            (
+                1,
+                pack.len() as u64 + 1,
+                "item offset exceeds the pack size",
+            ),
+            (
+                2,
+                references[1].offset - 1,
+                "item offsets must be nondecreasing",
+            ),
+        ];
+        for (item_index, offset, expected_error) in cases {
+            let mut invalid_pack = pack.clone();
+            let offset_position = HEADER_SIZE + item_index * MIN_ENTRY_SIZE + 32;
+            invalid_pack[offset_position..offset_position + 8]
+                .copy_from_slice(&offset.to_le_bytes());
 
-        let error = decode_index(&pack).expect_err("item length exceeds the pack size");
-        assert!(matches!(error.kind(), ClientErrorKind::PackedBlobError(_)));
+            let error = decode_index(&invalid_pack).expect_err("item offset is invalid");
+            assert!(error.to_string().contains(expected_error));
+        }
         Ok(())
     }
 
@@ -463,7 +502,7 @@ mod tests {
             assert_eq!(&pack[start..start + length], b"same bytes");
         }
 
-        let name_length_offset = HEADER_SIZE + 32 + 8 + 8;
+        let name_length_offset = HEADER_SIZE + 32 + 8;
         pack[name_length_offset..name_length_offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         let error = decode_index(&pack).expect_err("the identifier extends past the index");
         assert!(error.to_string().contains("truncated item identifier"));
