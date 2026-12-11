@@ -284,6 +284,10 @@ pub enum CliCommands {
         #[arg(long)]
         #[serde(default)]
         permanent: bool,
+        /// Use each file's basename as its identifier. The basenames must be unique in the pack.
+        #[arg(long)]
+        #[serde(default)]
+        use_filenames: bool,
     },
     /// Read a blob from Walrus, given the blob ID.
     Read {
@@ -350,19 +354,23 @@ pub enum CliCommands {
         #[serde(flatten)]
         rpc_arg: RpcArg,
     },
-    /// Read an item from a packed blob by its content hash.
+    /// Read an item from a packed blob by its content hash or identifier.
     ReadPacked {
         /// The Walrus blob ID of the pack.
         #[serde_as(as = "DisplayFromStr")]
         #[arg(allow_hyphen_values = true, value_parser = parse_blob_id)]
         pack_blob_id: BlobId,
         /// The item's BLAKE2b-256 hash in hexadecimal.
-        item_id: String,
+        #[arg(required_unless_present = "identifier")]
+        item_id: Option<String>,
+        /// The item's identifier within the pack.
+        #[arg(long, conflicts_with = "item_id")]
+        identifier: Option<String>,
         /// The item's byte offset, when already known. Requires `--length`.
-        #[arg(long, requires = "length")]
+        #[arg(long, requires = "length", conflicts_with = "identifier")]
         offset: Option<u64>,
         /// The item's byte length, when already known. Requires `--offset`.
-        #[arg(long, requires = "offset")]
+        #[arg(long, requires = "offset", conflicts_with = "identifier")]
         length: Option<u64>,
         /// Where to write the item. If unset, writes to stdout.
         #[arg(long)]
@@ -376,7 +384,7 @@ pub enum CliCommands {
         #[serde(flatten)]
         rpc_arg: RpcArg,
     },
-    /// List the content hashes and byte ranges of the items in a packed blob.
+    /// List identifiers, content hashes, and byte ranges in a packed blob.
     ListPackedItems {
         /// The Walrus blob ID of the pack.
         #[serde_as(as = "DisplayFromStr")]

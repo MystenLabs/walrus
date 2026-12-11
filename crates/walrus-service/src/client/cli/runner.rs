@@ -50,7 +50,7 @@ use walrus_sdk::{
         StoreBlobsApi as _,
         WalrusNodeClient,
         WalrusNodeClientCreatedInBackground,
-        packed_blob::PackedItem,
+        packed_blob::{PackedBlobInput, PackedItem},
         quilt_client::{
             QuiltClient,
             assign_identifiers_with_paths,
@@ -383,6 +383,7 @@ impl ClientCommandRunner {
             CliCommands::ReadPacked {
                 pack_blob_id,
                 item_id,
+                identifier,
                 offset,
                 length,
                 out,
@@ -393,7 +394,7 @@ impl ClientCommandRunner {
                     (None, None) => None,
                     _ => anyhow::bail!("offset and length must be specified together"),
                 };
-                self.read_packed(pack_blob_id, item_id, byte_range, out, rpc_url)
+                self.read_packed(pack_blob_id, item_id, identifier, byte_range, out, rpc_url)
                     .await
             }
 
@@ -425,7 +426,11 @@ impl ClientCommandRunner {
                 files,
                 epoch_arg,
                 permanent,
-            } => self.store_packed(files, epoch_arg, permanent).await,
+                use_filenames,
+            } => {
+                self.store_packed(files, epoch_arg, permanent, use_filenames)
+                    .await
+            }
 
             CliCommands::BlobStatus {
                 file_or_blob_id,
@@ -843,23 +848,48 @@ impl ClientCommandRunner {
     async fn read_packed(
         self,
         pack_blob_id: BlobId,
-        item_id: String,
+        item_id: Option<String>,
+        identifier: Option<String>,
         byte_range: Option<(u64, u64)>,
         out: Option<PathBuf>,
         rpc_url: Option<String>,
     ) -> Result<()> {
-        let item_hash = decode_bytes_hex(&item_id)
-            .map_err(|_| anyhow::anyhow!("item ID must be a 32-byte hash in hexadecimal"))?;
-        let client = get_read_client(self.config?, rpc_url, self.wallet, &None, None).await?;
-        let data = if let Some((offset, length)) = byte_range {
-            let item = PackedItem {
-                item_id: item_hash,
-                offset,
-                length,
-            };
-            client.read_packed_item_at(&pack_blob_id, &item).await?
+        if item_id.is_some() == identifier.is_some() {
+            anyhow::bail!("specify either an item ID or --identifier");
+        }
+        if identifier.is_some() && byte_range.is_some() {
+            anyhow::bail!("offset and length require an item ID");
+        }
+        let item_hash = if let Some(id) = item_id {
+            let hash = decode_bytes_hex(&id)
+                .map_err(|_| anyhow::anyhow!("item ID must be a 32-byte hash in hexadecimal"))?;
+            Some(hash)
         } else {
-            client.read_packed_item(&pack_blob_id, &item_hash).await?
+            None
+        };
+        let client = get_read_client(self.config?, rpc_url, self.wallet, &None, None).await?;
+        let (item_hash, data) = match (item_hash, byte_range) {
+            (Some(item_id), Some((offset, length))) => {
+                let item = PackedItem {
+                    item_id,
+                    offset,
+                    length,
+                    identifier: None,
+                };
+                let data = client.read_packed_item_at(&pack_blob_id, &item).await?;
+                (item_id, data)
+            }
+            (Some(item_id), None) => {
+                let data = client.read_packed_item(&pack_blob_id, &item_id).await?;
+                (item_id, data)
+            }
+            (None, _) => {
+                let name = identifier.as_deref().context("missing item identifier")?;
+                let (item, data) = client
+                    .read_packed_item_by_identifier(&pack_blob_id, name)
+                    .await?;
+                (item.item_id, data)
+            }
         };
 
         if let Some(path) = &out {
@@ -871,6 +901,9 @@ impl ClientCommandRunner {
                 "packBlobId": pack_blob_id.to_string(),
                 "itemId": Hex::encode(item_hash),
             });
+            if let Some(identifier) = identifier {
+                output["identifier"] = identifier.into();
+            }
             if let Some(path) = out {
                 output["out"] = serde_json::to_value(path)?;
             } else {
@@ -893,6 +926,7 @@ impl ClientCommandRunner {
             let mut output_items = Vec::with_capacity(items.len());
             for item in items {
                 output_items.push(serde_json::json!({
+                    "identifier": item.identifier,
                     "itemId": Hex::encode(item.item_id),
                     "offset": item.offset,
                     "length": item.length,
@@ -904,13 +938,19 @@ impl ClientCommandRunner {
             });
             serde_json::to_writer_pretty(std::io::stdout().lock(), &output)?;
         } else {
-            println!("Item ID\tOffset\tLength");
+            println!("Item ID\tOffset\tLength\tIdentifier");
             for item in items {
+                let identifier = item
+                    .identifier
+                    .as_deref()
+                    .unwrap_or_default()
+                    .escape_debug();
                 println!(
-                    "{}\t{}\t{}",
+                    "{}\t{}\t{}\t{}",
                     Hex::encode(item.item_id),
                     item.offset,
                     item.length,
+                    identifier,
                 );
             }
         }
@@ -922,12 +962,21 @@ impl ClientCommandRunner {
         files: Vec<PathBuf>,
         epoch_arg: EpochArg,
         permanent: bool,
+        use_filenames: bool,
     ) -> Result<()> {
         epoch_arg.exactly_one_is_some()?;
         let mut inputs = Vec::with_capacity(files.len());
         for path in &files {
-            let bytes = read_blob_from_file(path)?;
-            inputs.push(bytes);
+            let identifier = if use_filenames {
+                let name = path.file_name().and_then(|name| name.to_str());
+                let name =
+                    name.with_context(|| format!("{} needs a UTF-8 filename", path.display()))?;
+                Some(name.to_string())
+            } else {
+                None
+            };
+            let data = read_blob_from_file(path)?;
+            inputs.push(PackedBlobInput { data, identifier });
         }
 
         let config = self.config?;
@@ -941,7 +990,9 @@ impl ClientCommandRunner {
         let persistence = BlobPersistence::from_deletable_and_permanent(false, permanent)?;
         let store_args = StoreArgs::default_with_epochs(epochs_ahead).with_persistence(persistence);
         let client = client.into_client().await?;
-        let result = client.store_packed_blob(inputs, &store_args).await?;
+        let result = client
+            .store_packed_blob_with_identifiers(inputs, &store_args)
+            .await?;
 
         let pack_blob_id = match &result.blob_store_result {
             sdk_responses::BlobStoreResult::NewlyCreated { blob_object, .. } => blob_object.blob_id,
@@ -961,6 +1012,7 @@ impl ClientCommandRunner {
             for (path, item) in files.iter().zip(result.items) {
                 items.push(serde_json::json!({
                     "path": path,
+                    "identifier": item.identifier,
                     "itemId": Hex::encode(item.item_id),
                     "offset": item.offset,
                     "length": item.length,
@@ -974,13 +1026,19 @@ impl ClientCommandRunner {
             serde_json::to_writer_pretty(std::io::stdout().lock(), &output)?;
         } else {
             println!("{} Stored packed blob {pack_blob_id}.", success());
-            println!("Item ID\tOffset\tLength\tFile");
+            println!("Item ID\tOffset\tLength\tIdentifier\tFile");
             for (path, item) in files.iter().zip(result.items) {
+                let identifier = item
+                    .identifier
+                    .as_deref()
+                    .unwrap_or_default()
+                    .escape_debug();
                 println!(
-                    "{}\t{}\t{}\t{}",
+                    "{}\t{}\t{}\t{}\t{}",
                     Hex::encode(item.item_id),
                     item.offset,
                     item.length,
+                    identifier,
                     path.display(),
                 );
             }

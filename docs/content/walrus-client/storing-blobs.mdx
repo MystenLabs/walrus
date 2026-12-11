@@ -88,7 +88,14 @@ walrus read-packed "$PACK_BLOB_ID" "$ITEM_ID" --out receipt1.bin
 
 If you saved the item's byte range, pass both `--offset` and `--length` to read it directly. Add `--json` to `store-packed` to capture the item references in a script.
 
-Use the pack's blob ID to list its item hashes and byte ranges in upload order.
+Use `--use-filenames` to include each file's basename as its identifier. The basenames must be unique within the pack. Read an item by passing its identifier with `--identifier`.
+
+```sh
+walrus store-packed --epochs 2 --use-filenames receipt1.bin receipt2.bin
+walrus read-packed "$PACK_BLOB_ID" --identifier receipt1.bin --out receipt1.bin
+```
+
+Use the pack's blob ID to list its identifiers, item hashes, and byte ranges in upload order.
 
 ```sh
 walrus list-packed-items "$PACK_BLOB_ID"
