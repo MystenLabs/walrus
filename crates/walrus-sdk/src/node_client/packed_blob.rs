@@ -437,8 +437,9 @@ mod tests {
     fn decode_index(pack: &[u8]) -> ClientResult<Vec<PackedItem>> {
         let pack_size = pack.len() as u64;
         let header = PackHeader::decode(pack, pack_size)?;
-        let start = header.header_size as usize;
-        let end = start + header.index_size as usize;
+        let start = usize::try_from(header.header_size).map_err(ClientError::other)?;
+        let index_size = usize::try_from(header.index_size).map_err(ClientError::other)?;
+        let end = start + index_size;
         header.decode_items(&pack[start..end], pack_size)
     }
 
