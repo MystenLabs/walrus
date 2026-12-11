@@ -3268,6 +3268,10 @@ async fn test_store_and_read_packed_blob() -> TestResult {
     };
     let certified = client.get_blob_by_object_id(&blob_object.id).await?;
     assert!(certified.blob.is_certified());
+    assert_eq!(
+        certified.attribute,
+        Some(BlobAttribute::from([(BLOB_TYPE_ATTRIBUTE_KEY, "packed")]))
+    );
     assert_eq!(stored.items.len(), items.len());
     let listed = client.list_packed_items(&blob_object.blob_id).await?;
     assert_eq!(listed, stored.items);

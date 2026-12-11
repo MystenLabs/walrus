@@ -7,8 +7,14 @@ use std::collections::HashSet;
 
 use bytes::{Buf as _, BufMut as _};
 use fastcrypto::hash::{Blake2b256, HashFunction as _};
-use walrus_core::{BlobId, encoding::EncodingFactory as _};
-use walrus_sui::client::{ReadClient, SuiContractClient};
+use walrus_core::{
+    BlobId,
+    encoding::{BLOB_TYPE_ATTRIBUTE_KEY, EncodingFactory as _},
+};
+use walrus_sui::{
+    client::{ReadClient, SuiContractClient},
+    types::move_structs::BlobAttribute,
+};
 
 use super::{StoreArgs, StoreBlobsApi as _, WalrusNodeClient, responses::BlobStoreResult};
 use crate::error::{ClientError, ClientErrorKind, ClientResult};
@@ -84,8 +90,9 @@ impl WalrusNodeClient<SuiContractClient> {
             .encoding_config()
             .get_for_type(store_args.encoding_type);
         let (data, mut items) = pack_items(items, encoding_config.max_blob_size())?;
+        let attributes = vec![BlobAttribute::from([(BLOB_TYPE_ATTRIBUTE_KEY, "packed")])];
         let mut results = self
-            .reserve_and_store_blobs_retry_committees(vec![data], Vec::new(), store_args)
+            .reserve_and_store_blobs_retry_committees(vec![data], attributes, store_args)
             .await?;
         let Some(blob_store_result) = results.pop() else {
             return Err(ClientError::store_blob_internal(
