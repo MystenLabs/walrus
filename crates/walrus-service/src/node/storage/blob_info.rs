@@ -29,7 +29,7 @@ use typed_store::{
     TypedStoreError,
     rocks::{DBBatch, DBMap, ReadWriteOptions, RocksDB},
 };
-use walrus_core::{BlobId, Epoch};
+use walrus_core::{BlobId, EncodingType, Epoch};
 use walrus_storage_node_client::api::BlobStatus;
 use walrus_sui::types::{
     BlobCertified,
@@ -311,10 +311,36 @@ impl BlobInfoTable {
             &self.aggregate_blob_info,
             [(event.blob_id(), operation.to_bytes())],
         )?;
+        match event {
+            BlobEvent::Registered(event) => {
+                self.record_blob_encoding(&mut batch, &event.blob_id, event.encoding_type)?;
+            }
+            BlobEvent::PooledBlobRegistered(event) => {
+                self.record_blob_encoding(&mut batch, &event.blob_id, event.encoding_type)?;
+            }
+            _ => {}
+        }
         self.update_per_object_blob_info(&mut batch, event)?;
 
         batch.insert_batch(&latest_handled_event_index, [(&(), event_index)])?;
         batch.write()
+    }
+
+    /// Records the encoding from a validated blob registration.
+    fn record_blob_encoding(
+        &self,
+        batch: &mut DBBatch,
+        blob_id: &BlobId,
+        encoding_type: EncodingType,
+    ) -> Result<(), TypedStoreError> {
+        // Existing blob info already implies RS2. Only new encodings need an explicit value.
+        // Before enabling one, include explicit encodings in blob-info snapshot recovery.
+        if encoding_type != EncodingType::RS2 {
+            let operand = BlobInfoMergeOperand::RecordEncoding(encoding_type);
+            batch
+                .partial_merge_batch(&self.aggregate_blob_info, [(blob_id, operand.to_bytes())])?;
+        }
+        Ok(())
     }
 
     fn update_per_object_blob_info(
@@ -1210,11 +1236,11 @@ impl BlobInfoTable {
                     v.latest_seen_deletable_registered_end_epoch,
                     v.latest_seen_deletable_certified_end_epoch,
                 ),
-                BlobInfo::V2(BlobInfoV2::Valid(v)) => {
-                    anyhow::ensure!(
-                        !matches!(blob_info, BlobInfo::V1(_)),
-                        "V2 per-object blob info requires V2 aggregate blob info, but found V1"
-                    );
+                BlobInfo::V2(BlobInfoV2::Valid(v))
+                | BlobInfo::V3(BlobInfoV3 {
+                    status: BlobInfoV2::Valid(v),
+                    ..
+                }) => {
                     (
                         false,
                         v.count_deletable_total,
@@ -1288,11 +1314,11 @@ impl BlobInfoTable {
                     ));
                 };
 
-                // Aggregate blob info must be V2 for pooled blobs.
+                // V2 and V3 both track pooled blobs.
                 anyhow::ensure!(
-                    matches!(blob_info, BlobInfo::V2(_)),
+                    matches!(blob_info, BlobInfo::V2(_) | BlobInfo::V3(_)),
                     "per-object pooled blob info exists for blob ID {blob_id} (object ID: \
-                    {object_id}), but aggregate blob info is V1 instead of V2"
+                    {object_id}), but aggregate blob info is V1"
                 );
 
                 let (total, certified) = pooled_counts.entry(blob_id).or_insert((0, 0));
@@ -1328,7 +1354,11 @@ impl BlobInfoTable {
                         "aggregate blob info invariants violated for blob ID {blob_id}"
                     ))?;
                 }
-                BlobInfo::V2(BlobInfoV2::Valid(v2_info)) => {
+                BlobInfo::V2(BlobInfoV2::Valid(v2_info))
+                | BlobInfo::V3(BlobInfoV3 {
+                    status: BlobInfoV2::Valid(v2_info),
+                    ..
+                }) => {
                     if !v2_info.has_no_objects() && !per_object_table_blob_ids.contains(&blob_id) {
                         return Err(anyhow::anyhow!(
                             "per-object blob info not found for blob ID {blob_id}, even though a \
@@ -1758,6 +1788,8 @@ pub(super) enum BlobInfoMergeOperand {
         storage_pool_id: ObjectID,
         was_certified: bool,
     },
+    /// Records the encoding committed by the blob ID after applying its registration.
+    RecordEncoding(EncodingType),
 }
 
 impl ToBytes for BlobInfoMergeOperand {}
@@ -1862,9 +1894,71 @@ impl Ord for BlobCertificationStatus {
 pub(crate) enum BlobInfo {
     V1(BlobInfoV1),
     V2(BlobInfoV2),
+    V3(BlobInfoV3),
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq, Clone)]
+pub(crate) struct BlobInfoV3 {
+    encoding_type: EncodingType,
+    status: BlobInfoV2,
+}
+
+impl CertifiedBlobInfoApi for BlobInfoV3 {
+    fn is_certified(&self, current_epoch: Epoch) -> bool {
+        self.status.is_certified(current_epoch)
+    }
+
+    fn initial_certified_epoch(&self) -> Option<Epoch> {
+        self.status.initial_certified_epoch()
+    }
+}
+
+impl BlobInfoApi for BlobInfoV3 {
+    fn is_metadata_stored(&self) -> bool {
+        self.status.is_metadata_stored()
+    }
+
+    fn is_registered(&self, current_epoch: Epoch) -> bool {
+        self.status.is_registered(current_epoch)
+    }
+
+    fn can_blob_info_be_deleted(&self, current_epoch: Epoch) -> bool {
+        self.status.can_blob_info_be_deleted(current_epoch)
+    }
+
+    fn invalidation_event(&self) -> Option<EventID> {
+        self.status.invalidation_event()
+    }
+
+    fn to_blob_status(&self, current_epoch: Epoch) -> BlobStatus {
+        self.status.to_blob_status(current_epoch)
+    }
 }
 
 impl BlobInfo {
+    /// Returns the encoding recorded by registration. Legacy records imply RS2.
+    pub(super) fn explicit_encoding_type(&self) -> Option<EncodingType> {
+        match self {
+            Self::V1(_) | Self::V2(_) => None,
+            Self::V3(info) => Some(info.encoding_type),
+        }
+    }
+
+    fn with_encoding(self, encoding_type: EncodingType) -> Self {
+        let status = match self {
+            Self::V1(status) => BlobInfoV2::from(status),
+            Self::V2(status) => status,
+            Self::V3(info) => {
+                debug_assert_eq!(info.encoding_type, encoding_type);
+                return Self::V3(info);
+            }
+        };
+        Self::V3(BlobInfoV3 {
+            encoding_type,
+            status,
+        })
+    }
+
     /// Creates a new (permanent) blob for testing purposes.
     #[cfg(test)]
     pub(super) fn new_for_testing(
@@ -1906,28 +2000,25 @@ impl Mergeable for BlobInfo {
     type Key = BlobId;
 
     fn merge_with(self, operand: Self::MergeOperand) -> Self {
+        if let BlobInfoMergeOperand::RecordEncoding(encoding_type) = operand {
+            return self.with_encoding(encoding_type);
+        }
         match self {
-            Self::V1(v1) => match &operand {
-                // Only upgrade to V2 when a pool operand hits a V1 entry.
-                // This makes sure that all the storage nodes have consistent behavior despite of
-                // when they upgrade their nodes.
-                BlobInfoMergeOperand::PooledBlobChangeStatus { .. }
-                // Although it's impossible to have pool expired as the first pool event for a
-                // blob, the internal processing of pool expired will return error.
-                | BlobInfoMergeOperand::PoolExpired { .. } => {
-                    Self::V2(BlobInfoV2::from(v1).merge_with(operand))
-                }
-                // Regular operands keep V1 as V1.
-                BlobInfoMergeOperand::MarkMetadataStored(_)
-                | BlobInfoMergeOperand::MarkInvalid { .. }
-                | BlobInfoMergeOperand::ChangeStatus { .. }
-                | BlobInfoMergeOperand::DeletableExpired { .. }
-                | BlobInfoMergeOperand::PermanentExpired { .. } => {
-                    Self::V1(v1.merge_with(operand))
-                }
-            },
-            // V2 handles all operand types (regular AND pool).
+            Self::V1(v1)
+                if matches!(
+                    operand,
+                    BlobInfoMergeOperand::PooledBlobChangeStatus { .. }
+                        | BlobInfoMergeOperand::PoolExpired { .. }
+                ) =>
+            {
+                Self::V2(BlobInfoV2::from(v1).merge_with(operand))
+            }
+            Self::V1(v1) => Self::V1(v1.merge_with(operand)),
             Self::V2(v2) => Self::V2(v2.merge_with(operand)),
+            Self::V3(mut info) => {
+                info.status = info.status.merge_with(operand);
+                Self::V3(info)
+            }
         }
     }
 
@@ -1940,7 +2031,9 @@ impl Mergeable for BlobInfo {
             // Pool expired is not a valid first event for a blob_id. Adding a branch here to
             // account for possible race condition where pool expire event comes after an explicit
             // blob delete event.
-            BlobInfoMergeOperand::PoolExpired { .. } => None,
+            BlobInfoMergeOperand::PoolExpired { .. } | BlobInfoMergeOperand::RecordEncoding(_) => {
+                None
+            }
             // First event is a regular event → create V1 (as before).
             BlobInfoMergeOperand::MarkMetadataStored(_)
             | BlobInfoMergeOperand::MarkInvalid { .. }
