@@ -112,6 +112,7 @@ pub mod communication;
 pub mod streaming;
 pub use communication::NodeCommunicationFactory;
 pub mod metrics;
+pub mod packed_blob;
 pub mod quilt_client;
 pub mod refresh;
 pub mod resource;

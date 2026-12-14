@@ -270,6 +270,25 @@ pub enum CliCommands {
         #[serde(flatten)]
         common_options: CommonStoreOptions,
     },
+    /// Store files as one blob and print each item's content hash and byte range.
+    StorePacked {
+        /// The files to include in the pack.
+        #[arg(required = true, value_name = "FILES")]
+        #[serde(deserialize_with = "walrus_utils::config::resolve_home_dir_vec")]
+        files: Vec<PathBuf>,
+        /// The storage duration for the whole pack.
+        #[command(flatten)]
+        #[serde(flatten)]
+        epoch_arg: EpochArg,
+        /// Make the pack permanent until it expires.
+        #[arg(long)]
+        #[serde(default)]
+        permanent: bool,
+        /// Use each file's basename as its identifier. The basenames must be unique in the pack.
+        #[arg(long)]
+        #[serde(default)]
+        use_filenames: bool,
+    },
     /// Read a blob from Walrus, given the blob ID.
     Read {
         /// The blob ID to be read.
@@ -330,6 +349,47 @@ pub enum CliCommands {
             deserialize_with = "walrus_utils::config::resolve_home_dir_option"
         )]
         out: Option<PathBuf>,
+        /// The URL of the Sui RPC node to use.
+        #[command(flatten)]
+        #[serde(flatten)]
+        rpc_arg: RpcArg,
+    },
+    /// Read an item from a packed blob by its content hash or identifier.
+    ReadPacked {
+        /// The Walrus blob ID of the pack.
+        #[serde_as(as = "DisplayFromStr")]
+        #[arg(allow_hyphen_values = true, value_parser = parse_blob_id)]
+        pack_blob_id: BlobId,
+        /// The item's BLAKE2b-256 hash in hexadecimal.
+        #[arg(required_unless_present = "identifier")]
+        item_id: Option<String>,
+        /// The item's identifier within the pack.
+        #[arg(long, conflicts_with = "item_id")]
+        identifier: Option<String>,
+        /// The item's byte offset, when already known. Requires `--length`.
+        #[arg(long, requires = "length", conflicts_with = "identifier")]
+        offset: Option<u64>,
+        /// The item's byte length, when already known. Requires `--offset`.
+        #[arg(long, requires = "offset", conflicts_with = "identifier")]
+        length: Option<u64>,
+        /// Where to write the item. If unset, writes to stdout.
+        #[arg(long)]
+        #[serde(
+            default,
+            deserialize_with = "walrus_utils::config::resolve_home_dir_option"
+        )]
+        out: Option<PathBuf>,
+        /// The URL of the Sui RPC node to use.
+        #[command(flatten)]
+        #[serde(flatten)]
+        rpc_arg: RpcArg,
+    },
+    /// List identifiers, content hashes, and byte ranges in a packed blob.
+    ListPackedItems {
+        /// The Walrus blob ID of the pack.
+        #[serde_as(as = "DisplayFromStr")]
+        #[arg(allow_hyphen_values = true, value_parser = parse_blob_id)]
+        pack_blob_id: BlobId,
         /// The URL of the Sui RPC node to use.
         #[command(flatten)]
         #[serde(flatten)]
@@ -722,8 +782,11 @@ impl CliCommands {
         match self {
             CliCommands::Store { .. } => "store",
             CliCommands::StoreQuilt { .. } => "store-quilt",
+            CliCommands::StorePacked { .. } => "store-packed",
             CliCommands::Read { .. } => "read",
             CliCommands::ReadQuilt { .. } => "read-quilt",
+            CliCommands::ReadPacked { .. } => "read-packed",
+            CliCommands::ListPackedItems { .. } => "list-packed-items",
             CliCommands::ListPatchesInQuilt { .. } => "list-patches-in-quilt",
             CliCommands::BlobStatus { .. } => "blob-status",
             CliCommands::Info { .. } => "info",

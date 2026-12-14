@@ -597,6 +597,7 @@ impl TelemetryLabel for ClientErrorKind {
                 "storage-pool-insufficient-lifetime"
             }
             ClientErrorKind::QuiltError(_) => "quilt-error",
+            ClientErrorKind::PackedBlobError(_) => "packed-blob-error",
             ClientErrorKind::UploadRelayError(_) => "upload-relay-error",
             ClientErrorKind::BlobTooLarge(_) => "blob-too-large",
             ClientErrorKind::ByteRangeReadError(_) => "byte-range-read-error",
