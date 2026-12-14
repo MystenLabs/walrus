@@ -1088,7 +1088,8 @@ async fn test_storage_nodes_do_not_serve_data_for_deleted_blobs() -> TestResult 
 #[walrus_simtest]
 async fn test_storage_nodes_do_not_serve_data_for_expired_deletable_blobs() -> TestResult {
     walrus_test_utils::init_tracing();
-    let epoch_duration = Duration::from_secs(15);
+    // Give both stores and the deletion time to finish before the first committee change.
+    let epoch_duration = Duration::from_secs(30);
     let (_sui_cluster_handle, cluster, client, _, _) = test_cluster::E2eTestSetupBuilder::new()
         .with_epoch_duration(epoch_duration)
         .build()
