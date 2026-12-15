@@ -5,13 +5,13 @@
 version = 4
 
 [pinned.testnet.MoveStdlib]
-source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "dea419e6261ad8acfa94b580d45069d88f2fba07" }
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "a303423c935923b65499483aaf0a6c53b376cf37" }
 use_environment = "testnet"
 manifest_digest = "C4FE4C91DE74CBF223B2E380AE40F592177D21870DC2D7EB6227D2D694E05363"
 deps = {}
 
 [pinned.testnet.Sui]
-source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "dea419e6261ad8acfa94b580d45069d88f2fba07" }
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "a303423c935923b65499483aaf0a6c53b376cf37" }
 use_environment = "testnet"
 manifest_digest = "7AFB66695545775FBFBB2D3078ADFD084244D5002392E837FDE21D9EA1C6D01C"
 deps = { MoveStdlib = "MoveStdlib" }
@@ -19,17 +19,17 @@ deps = { MoveStdlib = "MoveStdlib" }
 [pinned.testnet.wal]
 source = { local = "../wal" }
 use_environment = "testnet"
-manifest_digest = "A35DC6353BBC7B1C9562368F0F82E7BB0ED4B3B61B7B93D794537333A83F722D"
+manifest_digest = "3DD4772D850B8ED185EAB8CA54C4CB694B3FBD90B74505CA80C79D88BA4F7828"
 deps = { std = "MoveStdlib", sui = "Sui" }
 
 [pinned.testnet.walrus]
 source = { local = "../walrus" }
 use_environment = "testnet"
-manifest_digest = "EEB72A30BC07C4097F3FDCB3A571283D67B93696FE5671CB718C5ACFA1BA9B3A"
+manifest_digest = "FEE4C00F78CE324023A84B6EEAD2441B7F8287A4C46F263C5A509BD5149D22C9"
 deps = { std = "MoveStdlib", sui = "Sui", wal = "wal" }
 
 [pinned.testnet.walrus_subsidies]
 source = { root = true }
 use_environment = "testnet"
-manifest_digest = "9B1BAF1CB51B8DC56A076EB908DDE5F708842864036616D369427163117D1152"
+manifest_digest = "A4E688814872706E702DFDFD942BBFD8952807F4B492F9A2DA976385CBB53A6B"
 deps = { std = "MoveStdlib", sui = "Sui", wal = "wal", walrus = "walrus" }
