@@ -1926,8 +1926,8 @@ impl BlobInfoApi for BlobInfoV3 {
         self.status.can_blob_info_be_deleted(current_epoch)
     }
 
-    fn invalidation_event(&self) -> Option<EventID> {
-        self.status.invalidation_event()
+    fn invalidation(&self) -> Option<(Epoch, EventID)> {
+        self.status.invalidation()
     }
 
     fn to_blob_status(&self, current_epoch: Epoch) -> BlobStatus {
