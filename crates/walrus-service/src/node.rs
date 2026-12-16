@@ -3169,26 +3169,15 @@ impl StorageNodeInner {
         &self,
         blob_id: &BlobId,
     ) -> Result<Option<EncodingType>, TypedStoreError> {
-        // TODO: Keep the fast path while RS2 is the only active format. Once another format is
-        // active, use Storage::get_blob_encoding on a blocking thread.
-        match walrus_core::SUPPORTED_ENCODING_TYPES {
-            &[EncodingType::RS2] => Ok(Some(EncodingType::RS2)),
-            // If additional encoding types are used, then it becomes necessary to fetch the
-            // encoding type from the database. If the metadata is otherwise available, then the
-            // encoding type is available there and this function should not be used, otherwise, a
-            // database call may be required.
-            _ => {
-                let storage = self.storage.clone();
-                let blob_id = *blob_id;
-                tokio::task::spawn_blocking(move || {
-                    storage
-                        .get_metadata(&blob_id)
-                        .map(|option| option.map(|metadata| metadata.metadata().encoding_type()))
-                })
-                .map(unwrap_or_resume_unwind)
-                .await
-            }
+        if walrus_core::SUPPORTED_ENCODING_TYPES == [EncodingType::RS2] {
+            return Ok(Some(EncodingType::RS2));
         }
+
+        let storage = self.storage.clone();
+        let blob_id = *blob_id;
+        tokio::task::spawn_blocking(move || storage.get_blob_encoding(&blob_id))
+            .map(unwrap_or_resume_unwind)
+            .await
     }
 
     fn symbol_ids_from_filter<'a>(
