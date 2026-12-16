@@ -583,6 +583,9 @@ impl Mergeable for BlobInfoV1 {
             | BlobInfoMergeOperand::PoolExpired { .. } => {
                 unreachable!("pool operands should be handled in BlobInfoV2")
             }
+            BlobInfoMergeOperand::RecordEncoding(_) => {
+                unreachable!("encoding is handled by BlobInfo")
+            }
         }
     }
 }
