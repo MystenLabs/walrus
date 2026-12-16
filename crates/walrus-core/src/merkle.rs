@@ -343,7 +343,7 @@ fn n_nodes(n_leaves: usize) -> usize {
 }
 
 /// Returns the path length of a Merkle tree with `n_leaves` leaves.
-fn path_length(n_leaves: usize) -> usize {
+pub(crate) fn path_length(n_leaves: usize) -> usize {
     if n_leaves <= 1 {
         return 0;
     }
