@@ -23,7 +23,7 @@ jobs:
       contents: read
       id-token: write
     name: Test CoinMarketCap live API
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       OPENSSL_STATIC: "1"
