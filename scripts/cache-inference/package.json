@@ -16,7 +16,7 @@
     "@types/yargs": "^17.0.33",
     "eslint": "^9.32.0",
     "typescript": "^5.8.3",
-    "typescript-eslint": "^8.38.0"
+    "typescript-eslint": "^8.74.0"
   },
   "dependencies": {
     "yargs": "^18.0.0"
