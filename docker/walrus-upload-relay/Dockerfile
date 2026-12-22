@@ -18,7 +18,10 @@ COPY crates crates
 # GIT_REVISION declared late so SHA changes don't invalidate the COPYs above.
 ARG GIT_REVISION
 ENV GIT_REVISION=$GIT_REVISION
-RUN cargo build --locked --profile ${PROFILE} --bin walrus-upload-relay
+# Build for baseline x86-64. Without an explicit target-cpu, blst enables ADX
+# when the build host has it, with no fallback, so the binary fails with
+# "Illegal instruction" on CPUs without ADX.
+RUN RUSTFLAGS="-C target-cpu=generic" cargo build --locked --profile ${PROFILE} --bin walrus-upload-relay
 
 # Production Image for walrus walrus-upload-relay
 FROM debian:bookworm-slim AS walrus-upload-relay
