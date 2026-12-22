@@ -22,9 +22,13 @@ COPY crates crates
 ARG GIT_REVISION
 ENV GIT_REVISION=$GIT_REVISION
 RUN cargo build --locked --profile ${PROFILE} \
-    --bin walrus \
     --bin walrus-node \
     --bin walrus-deploy
+# Build the client for baseline x86-64. Without an explicit target-cpu, blst
+# enables ADX when the build host has it, with no fallback, so the binary
+# fails with "Illegal instruction" on CPUs without ADX.
+RUN RUSTFLAGS="-C target-cpu=generic" cargo build --locked --profile ${PROFILE} \
+    --bin walrus
 
 # Production Image for all binaries under walrus-service
 FROM debian:bookworm-slim AS walrus-service
