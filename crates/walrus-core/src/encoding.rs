@@ -1,9 +1,9 @@
 // Copyright (c) Walrus Foundation
 // SPDX-License-Identifier: Apache-2.0
 
-//! Blob encoding functionality, using the RedStuff algorithm.
+//! Blob encoding functionality for Walrus.
 //!
-//! The algorithm is described in detail in the [RedStuff documentation][doc].
+//! The two-dimensional encoding is described in the [RedStuff documentation][doc].
 //!
 //! [doc]: https://github.com/MystenLabs/walrus/blob/main/docs/content/system-overview/red-stuff.mdx
 
@@ -20,6 +20,7 @@ mod blob_encoding;
 pub use blob_encoding::{BlobDecoder, BlobEncoder, OwnedOrBorrowedBlob};
 
 pub mod quilt_encoding;
+pub mod rs1;
 
 mod common;
 pub use common::{ConsistencyCheckType, EncodingAxis, Primary, Secondary};
