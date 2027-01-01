@@ -79,7 +79,7 @@ jobs:
         env:
           OUT_DIR: ${{ runner.temp }}/cargo-deny-autofix
         run: ./scripts/cargo-deny-autofix.sh
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # pin@v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # pin@v7.0.2
         if: ${{ !cancelled() && steps.existing.outputs.open_pr == '' }}
         with:
           name: cargo-deny-autofix
@@ -133,7 +133,7 @@ jobs:
       - name: Generate automerge token
         id: app_token
         if: needs.autofix.outputs.has_fixes == 'true'
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # pin@v3.2.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # pin@v3.5.0
         with:
           app-id: ${{ secrets.WALRUS_AUTOMERGE_APP_ID }}
           private-key: ${{ secrets.WALRUS_AUTOMERGE_PRIVATE_KEY }}
@@ -271,7 +271,7 @@ jobs:
 
       - name: Notify oncall through sui-operations
         if: ${{ !cancelled() && steps.payload.outputs.notify == 'true' }}
-        uses: peter-evans/repository-dispatch@28959ce8df70de7be546dd1250a005dd32156697 # pin@v4.0.1
+        uses: peter-evans/repository-dispatch@3f40440ec41d4ddbb8d5547227de8c83cd0ca85d # pin@v4.0.2
         with:
           token: ${{ secrets.SUI_OPS_DISPATCH_TOKEN }}
           repository: MystenLabs/sui-operations
